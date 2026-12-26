@@ -33,24 +33,10 @@ export const moleTankModule: TankModule = {
     nativeAngleDeg: 10,
   },
   locomotion: {
-    kind: 'tracked',
-    wheels: [
-      { x: -0.38, y: -0.16, r: 0.07, isSprocket: true },
-      { x: -0.25, y: -0.115, r: 0.08 },
-      { x: -0.1, y: -0.115, r: 0.08 },
-      { x: 0.04, y: -0.115, r: 0.08 },
-      { x: 0.19, y: -0.115, r: 0.08 },
-      { x: 0.32, y: -0.14, r: 0.07, isSprocket: true },
-    ],
-    loop: {
-      leftBotX: -0.33,
-      rightBotX: 0.31,
-      leftTopX: -0.44,
-      rightTopX: 0.41,
-      botY: -0.025,
-      topY: -0.21,
-      skirtedTop: true,
-    },
+    kind: 'burrower',
+    clawReachPx: 12,
+    bounceAmp: 2.0,
+    rockAmp: 0.045,
   },
   ambientVfx: {
     kind: 'flame_jets',

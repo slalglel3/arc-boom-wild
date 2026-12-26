@@ -6,7 +6,11 @@ import type { WolfPupDTO } from '../engine/entities/WolfPup.js';
 import type { TankId } from '../engine/weapons/WeaponBehavior.js';
 import type {
   AmbientVfxDescriptor,
+  AquaticLocomotionProfile,
+  AvianLocomotionProfile,
+  BurrowerLocomotionProfile,
   LocomotionProfile,
+  QuadrupedLocomotionProfile,
   SpiderGaitProfile,
   TrackLocomotionProfile,
 } from '../registry/TankModule.js';
@@ -338,6 +342,254 @@ export class SpiderGaitRenderer implements ILocomotionRenderer {
 }
 
 /**
+ * Renders 4 articulated 2-segment animal legs (back pair slightly darker/offset, front pair crisp)
+ * with joint circles and paw/hoof foot ticks. No wheels or tank tracks.
+ */
+export class QuadrupedLocomotionRenderer implements ILocomotionRenderer {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    profile: LocomotionProfile,
+    drawW: number,
+    _drawH: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    if (profile.kind !== 'quadruped') {
+      return;
+    }
+    this.renderQuadruped(ctx, profile, drawW, wheelPhase, moveActivity);
+  }
+
+  private renderQuadruped(
+    ctx: CanvasRenderingContext2D,
+    profile: QuadrupedLocomotionProfile,
+    drawW: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    const active = Math.min(1, moveActivity);
+    const hipY = -profile.legHeightPx;
+    const isMoving = active > 0.02;
+    const baseSin = isMoving ? Math.sin(wheelPhase * 1.45) : 0;
+    const baseCos = isMoving ? Math.cos(wheelPhase * 1.45) : 0;
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // 0: back-rear (PI), 1: back-front (0), 2: front-rear (0), 3: front-front (PI)
+    for (let i = 0; i < 4; i++) {
+      const isBackLayer = i < 2;
+      const hipX = profile.hipXRatios[i & 1]! * drawW + (isBackLayer ? -3 : 2);
+      const phaseSign = i === 0 || i === 3 ? -1 : 1;
+      const swing = baseSin * phaseSign;
+      const lift = isMoving ? Math.max(0, swing) * 4.5 * active : 0;
+      const stride = isMoving ? baseCos * phaseSign * 5.2 * active : 0;
+      const footX = hipX + stride + (isBackLayer ? -1.5 : 1.5);
+      const footY = -1 - lift;
+      const kneeX = (hipX + footX) * 0.5 + (hipX >= 0 ? 2.5 : -2.5);
+      const kneeY = hipY * 0.52 - lift * 0.6;
+
+      ctx.strokeStyle = isBackLayer ? '#475569' : '#0f172a';
+      ctx.lineWidth = isBackLayer ? 2.2 : 2.8;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(kneeX, kneeY);
+      ctx.lineTo(footX, footY);
+      ctx.stroke();
+
+      // Foot paw/hoof pad
+      ctx.beginPath();
+      ctx.moveTo(footX - 3.2, footY);
+      ctx.lineTo(footX + 4.0, footY);
+      ctx.stroke();
+
+      // Mechanical knee joint ring
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(kneeX, kneeY, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Renders 2 articulated bird legs with gripping talons (no wheels or tracks).
+ */
+export class AvianLocomotionRenderer implements ILocomotionRenderer {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    profile: LocomotionProfile,
+    _drawW: number,
+    _drawH: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    if (profile.kind !== 'avian') {
+      return;
+    }
+    this.renderAvian(ctx, profile, wheelPhase, moveActivity);
+  }
+
+  private renderAvian(
+    ctx: CanvasRenderingContext2D,
+    profile: AvianLocomotionProfile,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    const active = Math.min(1, moveActivity);
+    const hipY = -profile.legHeightPx;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const phaseOffset = i === 0 ? 0 : Math.PI;
+      const swing = active > 0.02 ? Math.cos(wheelPhase * 1.5 + phaseOffset) * 3.5 * active : 0;
+      const lift = active > 0.02 ? Math.max(0, Math.sin(wheelPhase * 1.5 + phaseOffset)) * 3 * active : 0;
+      const hipX = side * profile.legSpreadPx * 0.55;
+      const footX = hipX + swing;
+      const footY = -1 - lift;
+      const kneeX = hipX - side * 2.5;
+      const kneeY = hipY * 0.48;
+
+      ctx.strokeStyle = i === 0 ? '#475569' : '#0f172a';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(kneeX, kneeY);
+      ctx.lineTo(footX, footY);
+      ctx.stroke();
+
+      // Gripping talons
+      ctx.beginPath();
+      ctx.moveTo(footX - 3.5, footY + 0.5);
+      ctx.lineTo(footX, footY);
+      ctx.lineTo(footX + 5, footY + 0.5);
+      ctx.moveTo(footX, footY);
+      ctx.lineTo(footX + 3, footY - 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Renders low burrowing fore-claws and hind push-paws for mole-like robots (no wheels/tracks).
+ */
+export class BurrowerLocomotionRenderer implements ILocomotionRenderer {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    profile: LocomotionProfile,
+    drawW: number,
+    _drawH: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    if (profile.kind !== 'burrower') {
+      return;
+    }
+    this.renderBurrower(ctx, profile, drawW, wheelPhase, moveActivity);
+  }
+
+  private renderBurrower(
+    ctx: CanvasRenderingContext2D,
+    profile: BurrowerLocomotionProfile,
+    drawW: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    const active = Math.min(1, moveActivity);
+    const dig = active > 0.02 ? Math.sin(wheelPhase * 2.2) * 3.5 * active : 0;
+    const frontX = drawW * 0.2;
+    const rearX = -drawW * 0.22;
+
+    ctx.save();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+
+    // Hind push paw
+    ctx.beginPath();
+    ctx.moveTo(rearX, -7);
+    ctx.lineTo(rearX - dig * 0.5, -1);
+    ctx.lineTo(rearX + 6 - dig * 0.5, -1);
+    ctx.stroke();
+
+    // Heavy front digging spade + 3 claws
+    ctx.beginPath();
+    ctx.moveTo(frontX, -8);
+    ctx.lineTo(frontX + 4, -2 + dig * 0.4);
+    ctx.moveTo(frontX + 4, -2 + dig * 0.4);
+    ctx.lineTo(frontX + profile.clawReachPx, -1 + dig * 0.6);
+    ctx.moveTo(frontX + 4, -3 + dig * 0.4);
+    ctx.lineTo(frontX + profile.clawReachPx + 1, -4 + dig * 0.6);
+    ctx.moveTo(frontX + 4, -1 + dig * 0.4);
+    ctx.lineTo(frontX + profile.clawReachPx - 1, 2 + dig * 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Renders swimming pectoral/pelvic fins for aquatic robots (no wheels, legs, or tracks).
+ */
+export class AquaticLocomotionRenderer implements ILocomotionRenderer {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    profile: LocomotionProfile,
+    _drawW: number,
+    _drawH: number,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    if (profile.kind !== 'aquatic') {
+      return;
+    }
+    this.renderAquatic(ctx, profile, wheelPhase, moveActivity);
+  }
+
+  private renderAquatic(
+    ctx: CanvasRenderingContext2D,
+    profile: AquaticLocomotionProfile,
+    wheelPhase: number,
+    moveActivity: number,
+  ): void {
+    const active = Math.min(1, moveActivity);
+    const sway = Math.sin(wheelPhase * 1.8) * (active > 0.02 ? 4.5 : 1.5);
+    ctx.save();
+    ctx.strokeStyle = '#0284c7';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = 'round';
+
+    // Pectoral fin sweeping beneath streamlined hull
+    ctx.beginPath();
+    ctx.moveTo(4, -10);
+    ctx.lineTo(-4, -2 + sway * 0.5);
+    ctx.lineTo(-profile.finSpanPx, -5 + sway * 0.7);
+    ctx.lineTo(-3, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Small pelvic stabilizer fin
+    ctx.beginPath();
+    ctx.moveTo(-12, -10);
+    ctx.lineTo(-18, -4 - sway * 0.4);
+    ctx.lineTo(-19, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
  * Interprets polymorphic AmbientVfxDescriptor specs attached to TankModule definitions
  * as high-contrast transparent wireframe line indicators on pure white canvas.
  */
@@ -552,6 +804,10 @@ export class TankRenderer {
     this.locomotionRenderers = {
       tracked: new TrackedLocomotionRenderer(),
       spider: new SpiderGaitRenderer(),
+      quadruped: new QuadrupedLocomotionRenderer(),
+      avian: new AvianLocomotionRenderer(),
+      burrower: new BurrowerLocomotionRenderer(),
+      aquatic: new AquaticLocomotionRenderer(),
     };
   }
 
@@ -695,8 +951,10 @@ export class TankRenderer {
 
       const isSpider = mod.locomotion.kind === 'spider';
       const bounceFreq = isSpider ? 2.1 : 1.45;
-      const bounceAmp = isSpider ? mod.locomotion.bounceAmp : 2.6;
-      const rockAmp = isSpider ? mod.locomotion.rockAmp : 0.052;
+      const bounceAmp =
+        mod.locomotion.kind === 'tracked' ? 2.6 : mod.locomotion.bounceAmp;
+      const rockAmp =
+        mod.locomotion.kind === 'tracked' ? 0.052 : mod.locomotion.rockAmp;
 
       const joltY = joltAmp > 0.01 ? -Math.abs(Math.sin(joltPhase)) * 4.2 * joltAmp : 0;
       const joltPitch = joltAmp > 0.01 ? Math.sin(joltPhase * 1.15) * 0.095 * joltAmp : 0;
@@ -858,6 +1116,24 @@ export class TankRenderer {
       ctx.fillStyle = hpRatio > 0.45 ? '#059669' : hpRatio > 0.22 ? '#d97706' : '#dc2626';
       ctx.fillRect(-barW / 2, plateY, barW * hpRatio, barH);
 
+      // Wolf pup summon gauge sub-bar (shown whenever gauge > 0, zero tankId branching)
+      if (c.wolfGauge > 0) {
+        const gRatio = Math.max(0, Math.min(1, c.wolfGauge / 100));
+        const gY = plateY + barH + 3;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        ctx.fillRect(-barW / 2 - 1, gY - 1, barW + 2, 5);
+        ctx.strokeRect(-barW / 2 - 1, gY - 1, barW + 2, 5);
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(-barW / 2, gY, barW * gRatio, 3);
+        ctx.font = '800 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0284c7';
+        ctx.fillText(`PUP ${Math.round(c.wolfGauge)}%`, barW / 2 + 5, gY + 1.5);
+      }
+
       // Non-bloody Shark leak warning badge next to HP bar
       if (c.bleedTurns > 0) {
         ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -1018,7 +1294,7 @@ export class TankRenderer {
     const strokeColor = isHitFlashing ? '#ef4444' : '#0f172a';
     const fillWash = isHitFlashing ? 'rgba(239, 68, 68, 0.14)' : 'rgba(255, 255, 255, 0.76)';
     const r = chassis.bodyRadius;
-    const baseY = locomotion.kind === 'tracked' ? locomotion.loop.topY * drawH : -drawH * 0.28;
+    const baseY = resolveSilhouetteBaseY(locomotion, drawH);
 
     ctx.save();
     ctx.translate(-recoilPx * 0.35, 0);
@@ -1042,6 +1318,23 @@ type SilhouetteDrawer = (
   baseY: number,
   nowMs: number,
 ) => void;
+
+function resolveSilhouetteBaseY(locomotion: LocomotionProfile, drawH: number): number {
+  switch (locomotion.kind) {
+    case 'tracked':
+      return locomotion.loop.topY * drawH;
+    case 'quadruped':
+      return -locomotion.legHeightPx + 1;
+    case 'avian':
+      return -locomotion.legHeightPx + 2;
+    case 'burrower':
+      return -4;
+    case 'aquatic':
+      return -6;
+    case 'spider':
+      return -drawH * 0.28;
+  }
+}
 
 const SILHOUETTE_DRAWERS: Readonly<Record<TankId, SilhouetteDrawer>> = {
   lion(ctx, _tank, r, baseY) {

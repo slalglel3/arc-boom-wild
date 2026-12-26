@@ -28,6 +28,14 @@ export interface TraitContext {
     toY: number,
     damage: number,
   ): void;
+  startCrocodileGrab?(
+    attacker: Tank,
+    victim: Tank,
+    toX: number,
+    toY: number,
+    damage: number,
+  ): void;
+  emitTankMoved?(tank: Tank): void;
   emitTraitActivated?(slotIndex: number, traitId: TankId, label: string): void;
 }
 

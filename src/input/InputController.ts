@@ -216,7 +216,19 @@ export class InputController {
     }
 
     if (this.angleHold !== 0) {
-      this.adjustPreAimAngle(view, this.angleHold * this.angleStepDeg);
+      const activeTank =
+        view.activeSlotIndex !== null
+          ? view.combatants.find((c) => c.slotIndex === view.activeSlotIndex)
+          : undefined;
+      if (activeTank && activeTank.airborne && this.isMyActiveTurn(view)) {
+        // Eagle airborne mode: ▲ moves UP (dirY = -1), ▼ moves DOWN (dirY = +1)
+        this.session.moveVertical?.(
+          this.angleHold > 0 ? -1 : 1,
+          this.holdIntervalMs / 1000,
+        );
+      } else {
+        this.adjustPreAimAngle(view, this.angleHold * this.angleStepDeg);
+      }
     }
   }
 

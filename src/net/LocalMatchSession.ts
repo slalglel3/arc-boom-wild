@@ -45,7 +45,11 @@ export class LocalMatchSession implements IMatchSession {
       simIntervalMs: options.simIntervalMs ?? 16,
       timerIntervalMs: options.timerIntervalMs ?? 1000,
       callbacks: {
-        onTankMoved: () => this.notifyState(),
+        onTankMoved: () => {
+          if (this.engine.getPhase() !== 'resolving') {
+            this.notifyState();
+          }
+        },
         onAimUpdated: () => this.notifyState(),
         onTurnLaunched: () => this.notifyState(),
         onTurnResolved: () => this.notifyState(),
@@ -98,6 +102,17 @@ export class LocalMatchSession implements IMatchSession {
       return;
     }
     this.engine.moveTank({ slotIndex: active.slotIndex, dir, dtSec });
+  }
+
+  public moveVertical(dirY: -1 | 1, dtSec: number): void {
+    if (this.disposed) {
+      return;
+    }
+    const active = this.engine.getActiveTankView();
+    if (!active || active.kind !== 'human' || !active.airborne) {
+      return;
+    }
+    this.engine.moveTankVertical({ slotIndex: active.slotIndex, dirY, dtSec });
   }
 
   public updateAim(

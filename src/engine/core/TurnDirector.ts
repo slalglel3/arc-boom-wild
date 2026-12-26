@@ -38,6 +38,7 @@ export class TurnDirector {
 
   private running = false;
   private simTimer: TimerHandle | null = null;
+  private ambientTimer: TimerHandle | null = null;
   private turnTimer: TimerHandle | null = null;
   private unsubscribeEngine: (() => void) | null = null;
 
@@ -68,6 +69,13 @@ export class TurnDirector {
           if (this.running && this.engine.getPhase() === 'aiming') {
             this.scheduleCurrentTurn();
           }
+        } else if (
+          this.running &&
+          !this.ambientTimer &&
+          this.engine.getPhase() === 'aiming' &&
+          !this.engine.isAmbientIdle()
+        ) {
+          this.ensureAmbientLoop();
         }
         return;
       }
@@ -237,7 +245,40 @@ export class TurnDirector {
 
   private stopTurnDrivers(): void {
     this.stopTurnTimer();
+    this.stopAmbientLoop();
     this.aiRunner.cancel();
+  }
+
+  private ensureAmbientLoop(): void {
+    if (this.ambientTimer || !this.running) {
+      return;
+    }
+    let lastTickMs = this.clock.nowMs();
+    this.ambientTimer = this.clock.setInterval(() => {
+      if (!this.running || this.engine.getPhase() !== 'aiming') {
+        this.stopAmbientLoop();
+        return;
+      }
+      const nowMs = this.clock.nowMs();
+      const elapsedSec = (nowMs - lastTickMs) / 1000;
+      const dtSec = elapsedSec > 0 ? elapsedSec : this.simIntervalMs / 1000;
+      lastTickMs = nowMs;
+
+      const res = this.engine.stepAmbient(dtSec);
+      if (res.stateChanged) {
+        this.callbacks?.onMatchStateChanged?.();
+      }
+      if (this.engine.isAmbientIdle()) {
+        this.stopAmbientLoop();
+      }
+    }, this.simIntervalMs);
+  }
+
+  private stopAmbientLoop(): void {
+    if (this.ambientTimer) {
+      this.ambientTimer.cancel();
+      this.ambientTimer = null;
+    }
   }
 
   private stopTurnTimer(): void {

@@ -548,6 +548,9 @@ describe('MatchEngine', () => {
     for (let i = 0; i < 10 && engine.getReadView().combatants[0]!.alive; i++) {
       engine.moveTank({ slotIndex: 0, dir: 1, dtSec: 0.05 });
     }
+    for (let i = 0; i < 160 && engine.getReadView().combatants[0]!.alive; i++) {
+      engine.stepAmbient(0.02);
+    }
 
     expect(engine.getReadView().combatants[0]!.alive).toBe(false);
     expect(engine.getReadView().combatants[0]!.deathReason).toBe('bungee');

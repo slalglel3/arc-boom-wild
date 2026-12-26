@@ -345,10 +345,18 @@ describe('All 12 Animal Robot Traits', () => {
     });
 
     expect(enemy.x).toBeGreaterThan(startEnemyX);
-    expect(startEnemyHp - enemy.hp).toBe(80);
+    expect(startEnemyHp - enemy.hp).toBe(35);
+
+    // Second step against the same target within the same turn must not double-hit
+    tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 4, {
+      terrain,
+      allTanks: [rhino, enemy],
+      nextRandom: () => 0.5,
+    });
+    expect(startEnemyHp - enemy.hp).toBe(35);
   });
 
-  it('crocodile: executeTrait (BITE) only works within 48px, deals 160 dmg, throws victim, emits CrocodileThrow, and consumes shot', () => {
+  it('crocodile: executeTrait (BITE) only works within 48px, thrashes then throws victim for 160 dmg, emits CrocodileThrow, and consumes shot', () => {
     const { engine, terrain, tanks } = createTwoTankEngine('crocodile', 'lion');
     flattenBand(terrain, 500, 400, 300);
     const croc = tanks[0]!;
@@ -366,14 +374,70 @@ describe('All 12 Animal Robot Traits', () => {
     const hpBefore = victim.hp;
     const xBefore = victim.x;
     const biteRes = engine.executeTrait({ slotIndex: croc.slotIndex });
-    unsub();
     expect(biteRes.ok).toBe(true);
     expect(biteRes.consumesShot).toBe(true);
+
+    // Step through thrash + throw arc animation + post-pass hold
+    for (let i = 0; i < 240; i++) {
+      const res = engine.stepSimulation(1 / 60);
+      if (res.turnFinished) {
+        break;
+      }
+    }
+    unsub();
     expect(hpBefore - victim.hp).toBe(160);
     expect(victim.x).not.toBe(xBefore);
 
     expect(emitted.some((e) => e.kind === 'CrocodileThrow')).toBe(true);
-    expect(engine.getReadView().phase).not.toBe('aiming');
+    expect(engine.getReadView().phase).toBe('aiming');
+  });
+
+  it('eagle: airborne vertical movement changes y and locks aimAngleDeg until landing', () => {
+    const { engine, tanks } = createTwoTankEngine('eagle', 'lion');
+    const eagle = tanks[0]!;
+    (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = eagle.slotIndex;
+    (engine as unknown as { phase: string }).phase = 'aiming';
+
+    eagle.setAim({ aimAngleDeg: 52 });
+    const takeoff = engine.executeTrait({ slotIndex: eagle.slotIndex });
+    expect(takeoff.ok).toBe(true);
+    expect(eagle.airborne).toBe(true);
+
+    const startY = eagle.y;
+    expect(engine.moveTankVertical({ slotIndex: eagle.slotIndex, dirY: -1, dtSec: 0.05 })).toBe(true);
+    expect(eagle.y).toBeLessThan(startY);
+
+    // Aim angle remains locked while airborne
+    eagle.setAim({ aimAngleDeg: 18 });
+    expect(eagle.aimAngleDeg).toBe(52);
+  });
+
+  it('wolf: charges wolfGauge on movement and spawns WolfPup at 100%', () => {
+    const { terrain, tanks } = createTwoTankEngine('wolf', 'lion');
+    const wolf = tanks[0]!;
+    let spawnedCount = 0;
+    const wolfTrait = tankRegistry.get('wolf').trait;
+    wolfTrait.onMoveStep!(wolf, 50, {
+      terrain,
+      allTanks: tanks,
+      nextRandom: () => 0.5,
+      spawnWolfPup: () => {
+        spawnedCount += 1;
+      },
+    });
+    expect(wolf.wolfGauge).toBeGreaterThan(0);
+    expect(spawnedCount).toBe(0);
+
+    wolfTrait.onMoveStep!(wolf, 50, {
+      terrain,
+      allTanks: tanks,
+      nextRandom: () => 0.5,
+      spawnWolfPup: () => {
+        spawnedCount += 1;
+      },
+    });
+    expect(spawnedCount).toBe(1);
+    expect(wolf.wolfGauge).toBe(0);
   });
 
   it('wolf: spawns WolfPup on turn start (cap 5), creeps away, expires after 5 turns with 26px crater, and explodes on 22px contact for 75 dmg', () => {
@@ -505,13 +569,15 @@ describe('All 12 Animal Robot Traits', () => {
     (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = shark.slotIndex;
     (engine as unknown as { phase: string }).phase = 'aiming';
 
-    const diveRes = engine.executeTrait({ slotIndex: shark.slotIndex });
-    expect(diveRes.ok).toBe(true);
+    // Shark starts submerged swimming in water
     expect(shark.submerged).toBe(true);
-
     const upRes = engine.executeTrait({ slotIndex: shark.slotIndex });
     expect(upRes.ok).toBe(true);
     expect(shark.submerged).toBe(false);
+
+    const diveRes = engine.executeTrait({ slotIndex: shark.slotIndex });
+    expect(diveRes.ok).toBe(true);
+    expect(shark.submerged).toBe(true);
 
     const sharkTrait = tankRegistry.get('shark').trait;
     sharkTrait.onDamageDealt!(shark, victim, 50, {

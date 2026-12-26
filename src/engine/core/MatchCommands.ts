@@ -7,6 +7,12 @@ export interface MoveTankCommand {
   readonly dtSec: number;
 }
 
+export interface MoveTankVerticalCommand {
+  readonly slotIndex: number;
+  readonly dirY: -1 | 1;
+  readonly dtSec: number;
+}
+
 export interface UpdateAimCommand {
   readonly slotIndex: number;
   readonly facing?: 1 | -1;

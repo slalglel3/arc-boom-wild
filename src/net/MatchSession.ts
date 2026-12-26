@@ -9,6 +9,7 @@ export interface IMatchSession {
   subscribeEvents(listener: DomainEventListener): () => void;
   subscribeState(listener: (view: ReadonlyMatchView) => void): () => void;
   move(dir: -1 | 1, dtSec: number): void;
+  moveVertical?(dirY: -1 | 1, dtSec: number): void;
   updateAim(
     slotIndex: number,
     updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot },

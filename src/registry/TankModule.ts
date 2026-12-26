@@ -44,7 +44,43 @@ export interface SpiderGaitProfile {
   readonly rockAmp: number;
 }
 
-export type LocomotionProfile = TrackLocomotionProfile | SpiderGaitProfile;
+export interface QuadrupedLocomotionProfile {
+  readonly kind: 'quadruped';
+  readonly hipXRatios: readonly [number, number];
+  readonly legHeightPx: number;
+  readonly bounceAmp: number;
+  readonly rockAmp: number;
+}
+
+export interface AvianLocomotionProfile {
+  readonly kind: 'avian';
+  readonly legSpreadPx: number;
+  readonly legHeightPx: number;
+  readonly bounceAmp: number;
+  readonly rockAmp: number;
+}
+
+export interface BurrowerLocomotionProfile {
+  readonly kind: 'burrower';
+  readonly clawReachPx: number;
+  readonly bounceAmp: number;
+  readonly rockAmp: number;
+}
+
+export interface AquaticLocomotionProfile {
+  readonly kind: 'aquatic';
+  readonly finSpanPx: number;
+  readonly bounceAmp: number;
+  readonly rockAmp: number;
+}
+
+export type LocomotionProfile =
+  | TrackLocomotionProfile
+  | SpiderGaitProfile
+  | QuadrupedLocomotionProfile
+  | AvianLocomotionProfile
+  | BurrowerLocomotionProfile
+  | AquaticLocomotionProfile;
 
 export interface TeslaArcSegmentDescriptor {
   readonly startXRatio: number;

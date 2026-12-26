@@ -671,9 +671,25 @@ export class WireframeControlPanel {
       const slopeDeg = Math.round(displayTank.slopeDeg);
       const arrow = displayTank.facing === 1 ? '→' : '←';
 
-      this.joyCenterDegEl.textContent = `${worldDeg}°`;
+      this.joyCenterDegEl.textContent = displayTank.airborne ? 'AIR' : `${worldDeg}°`;
       this.joyCenterArrowEl.textContent = arrow;
-      this.angleMetaEl.textContent = `WLD:${worldDeg}° | TUR:${turretDeg}° | SLP:${slopeDeg}°`;
+      const gaugeSuffix =
+        displayTank.wolfGauge > 0 ? ` | PUP:${Math.round(displayTank.wolfGauge)}%` : '';
+      this.angleMetaEl.textContent = displayTank.airborne
+        ? `WLD:${worldDeg}° | FLT:LOCK | SLP:0°${gaugeSuffix}`
+        : `WLD:${worldDeg}° | TUR:${turretDeg}° | SLP:${slopeDeg}°${gaugeSuffix}`;
+
+      if (displayTank.airborne) {
+        this.angPlusBtn.setAttribute('aria-label', 'Fly up');
+        this.angPlusBtn.title = 'Fly up (▲)';
+        this.angMinusBtn.setAttribute('aria-label', 'Fly down');
+        this.angMinusBtn.title = 'Fly down (▼)';
+      } else {
+        this.angPlusBtn.setAttribute('aria-label', 'Aim elevation +');
+        this.angPlusBtn.title = 'Aim elevation +';
+        this.angMinusBtn.setAttribute('aria-label', 'Aim elevation -');
+        this.angMinusBtn.title = 'Aim elevation -';
+      }
 
       const mod = this.tankReg.get(displayTank.tankId);
       const [w1, w2] = mod.weapons;
@@ -737,15 +753,16 @@ export class WireframeControlPanel {
       this.prevPowerBtn.disabled = true;
     }
 
-    this.setButtonDisabled(this.angPlusBtn, !canPreAim);
-    this.setButtonDisabled(this.angMinusBtn, !canPreAim);
+    const hasFuel = (controlledTank?.fuel ?? 0) > 0;
+    const isAirborne = controlledTank?.airborne ?? false;
+    const canUpDown = isAirborne ? isMyActiveTurn && hasFuel : canPreAim;
+    this.setButtonDisabled(this.angPlusBtn, !canUpDown);
+    this.setButtonDisabled(this.angMinusBtn, !canUpDown);
     this.setButtonDisabled(this.flipBtn, !canPreAim);
     this.setButtonDisabled(this.weapon1Btn, !canPreAim);
     this.setButtonDisabled(this.weapon2Btn, !canPreAim);
-    this.joySectorUp.classList.toggle('is-disabled', !canPreAim);
-    this.joySectorDown.classList.toggle('is-disabled', !canPreAim);
-
-    const hasFuel = (controlledTank?.fuel ?? 0) > 0;
+    this.joySectorUp.classList.toggle('is-disabled', !canUpDown);
+    this.joySectorDown.classList.toggle('is-disabled', !canUpDown);
     const canMove = isMyActiveTurn && hasFuel;
     this.setButtonDisabled(this.moveLeftBtn, !canMove);
     this.setButtonDisabled(this.moveRightBtn, !canMove);

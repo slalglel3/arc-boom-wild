@@ -34,12 +34,11 @@ export const giraffeTankModule: TankModule = {
     nativeAngleDeg: 22,
   },
   locomotion: {
-    kind: 'spider',
-    footRatiosX: [-0.4, -0.16, 0.15, 0.41],
-    ringColor: '#a3e635',
-    jointColor: '#d9f99d',
-    bounceAmp: 3.8,
-    rockAmp: 0.075,
+    kind: 'quadruped',
+    hipXRatios: [-0.24, 0.22],
+    legHeightPx: 20,
+    bounceAmp: 3.4,
+    rockAmp: 0.065,
   },
   ambientVfx: {
     kind: 'acid_orb',

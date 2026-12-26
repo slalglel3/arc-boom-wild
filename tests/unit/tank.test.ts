@@ -190,18 +190,28 @@ describe('Tank Entity', () => {
     expect(dryTank.fuel).toBe(0);
     expect(dryTank.move(terrain, 1, 0.05).moved).toBe(false);
 
-    // Walking off upper platform onto lower ledge settles onto y = 260
+    // Walking off upper platform onto lower ledge initiates animated gravity fall (no instant teleport)
     const ledgeTank = new Tank(makeConfig(3), mod.chassis, { x: 298, y: 200, facing: 1 });
     const dropRes = ledgeTank.move(terrain, 1, 0.05);
-    expect(dropRes).toEqual({ moved: true, settled: true, bungeeKilled: false });
+    expect(dropRes).toEqual({ moved: true, settled: false, bungeeKilled: false });
     expect(ledgeTank.x).toBeGreaterThan(300);
+    expect(ledgeTank.y).toBe(200);
+    for (let i = 0; i < 60; i++) {
+      const g = ledgeTank.stepGravity(terrain, 0.02);
+      if (g.landed) {
+        break;
+      }
+    }
     expect(ledgeTank.y).toBe(260);
     expect(ledgeTank.alive).toBe(true);
 
-    // Walking off right cliff into void causes bungee kill
+    // Walking off right cliff into void initiates fall and then causes bungee kill via gravity
     const cliffTank = new Tank(makeConfig(4), mod.chassis, { x: 418, y: 260, facing: 1 });
     const bungeeRes = cliffTank.move(terrain, 1, 0.05);
-    expect(bungeeRes).toEqual({ moved: true, settled: true, bungeeKilled: true });
+    expect(bungeeRes).toEqual({ moved: true, settled: false, bungeeKilled: false });
+    for (let i = 0; i < 120 && cliffTank.alive; i++) {
+      cliffTank.stepGravity(terrain, 0.02);
+    }
     expect(cliffTank.alive).toBe(false);
     expect(cliffTank.hp).toBe(0);
     expect(cliffTank.deathReason).toBe('bungee');

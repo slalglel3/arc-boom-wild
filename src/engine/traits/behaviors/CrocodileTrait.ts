@@ -51,7 +51,6 @@ export class CrocodileTrait extends BaseAnimalTrait {
       return { ok: false, consumesShot: false, label: this.label, reason: 'no_target_in_range' };
     }
 
-    const applied = victim.applyDamage(CrocodileTrait.BITE_DAMAGE);
     const sign = ctx.nextRandom() < 0.5 ? -1 : 1;
     const offset =
       CrocodileTrait.THROW_MIN_OFFSET_PX + ctx.nextRandom() * CrocodileTrait.THROW_RANGE_PX;
@@ -62,6 +61,17 @@ export class CrocodileTrait extends BaseAnimalTrait {
         ? Math.min(surface, ctx.terrain.height - 20)
         : ctx.terrain.waterLevelY + 20;
 
+    if (ctx.startCrocodileGrab) {
+      ctx.startCrocodileGrab(tank, victim, toX, toY, CrocodileTrait.BITE_DAMAGE);
+      ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'BITE');
+      return {
+        ok: true,
+        consumesShot: true,
+        label: this.label,
+      };
+    }
+
+    const applied = victim.applyDamage(CrocodileTrait.BITE_DAMAGE);
     if (victim.alive) {
       victim.setPosition(toX, Math.max(40, toY - 24), ctx.terrain);
       victim.applyKnockback(ctx.terrain, 0, -18);

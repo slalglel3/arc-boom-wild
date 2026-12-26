@@ -59,7 +59,80 @@ export class AiTacticalPlanner {
       };
     }
 
-    return { moveDir: 0, moveSteps: 0 };
+    if (aiView.fuel < 35) {
+      return { moveDir: 0, moveSteps: 0 };
+    }
+
+    let nearest: (typeof view.combatants)[number] | null = null;
+    let nearestDistSq = Infinity;
+    for (const enemy of view.combatants) {
+      if (!enemy.alive || enemy.team === aiView.team) {
+        continue;
+      }
+      const dx = enemy.x - aiView.x;
+      const dy = enemy.y - aiView.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < nearestDistSq) {
+        nearest = enemy;
+        nearestDistSq = distSq;
+      }
+    }
+    if (!nearest) {
+      return { moveDir: 0, moveSteps: 0 };
+    }
+
+    // Avoid walking right off map bounds
+    const edgeMargin = 140;
+    if (aiView.x < edgeMargin) {
+      return { moveDir: 1, moveSteps: 6 };
+    }
+    if (aiView.x > view.terrain.width - edgeMargin) {
+      return { moveDir: -1, moveSteps: 6 };
+    }
+
+    const nearestDist = Math.sqrt(nearestDistSq);
+    const towardEnemy: -1 | 1 = nearest.x >= aiView.x ? 1 : -1;
+    const awayFromEnemy = -towardEnemy as -1 | 1;
+    const safeCenterDir: -1 | 1 = aiView.x < view.terrain.width / 2 ? 1 : -1;
+
+    // Melee/ram animals actively charge toward nearest enemy
+    if (aiView.tankId === 'rhinoceros' || aiView.tankId === 'crocodile') {
+      return {
+        moveDir: towardEnemy,
+        moveSteps: nearestDist > 90 ? 11 : 6,
+      };
+    }
+
+    // Wolf actively moves to charge the Wolf Pup summon gauge
+    if (aiView.tankId === 'wolf') {
+      const dir = (view.turnNumber + slotIndex) % 2 === 0 ? towardEnemy : safeCenterDir;
+      return { moveDir: dir, moveSteps: 9 };
+    }
+
+    // Shark swims toward enemy X column while staying in water
+    if (aiView.tankId === 'shark') {
+      return {
+        moveDir: nearestDist > 260 ? towardEnemy : safeCenterDir,
+        moveSteps: 7,
+      };
+    }
+
+    // Elephant shifts near enemies to trigger ground tremors
+    if (aiView.tankId === 'elephant') {
+      return { moveDir: towardEnemy, moveSteps: 6 };
+    }
+
+    // General tactical repositioning for other animals
+    if (nearestDist > 680) {
+      return { moveDir: towardEnemy, moveSteps: 8 };
+    }
+    if (nearestDist < 200) {
+      return { moveDir: awayFromEnemy, moveSteps: 6 };
+    }
+
+    const parity = (view.turnNumber + slotIndex) % 3;
+    const moveDir: -1 | 1 = parity === 0 ? towardEnemy : parity === 1 ? awayFromEnemy : safeCenterDir;
+    return { moveDir, moveSteps: 6 };
   }
 
   public planShot(
