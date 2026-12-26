@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-web
+dist-server
+.DS_Store
+*.log
+*.tsbuildinfo
+android/app/build
+android/.gradle
+android/local.properties
+android/capacitor-cordova-android-plugins/build
+build-output

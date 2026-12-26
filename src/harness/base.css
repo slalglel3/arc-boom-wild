@@ -1,0 +1,715 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  position: fixed;
+  inset: 0;
+  overscroll-behavior: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  overflow: hidden;
+  touch-action: none;
+  background: #ffffff;
+}
+
+#app canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.wf-mono {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+}
+
+.wf-box {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1.5px solid #0f172a;
+  color: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  border-radius: 8px;
+}
+
+.wf-btn {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1.5px solid #0f172a;
+  color: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  line-height: 1.1;
+  transition: transform 60ms ease, background-color 60ms ease;
+}
+
+.wf-btn:active,
+.wf-btn.is-pressed {
+  background: rgba(15, 23, 42, 0.10);
+  transform: scale(0.97);
+}
+
+.wf-btn-active {
+  border: 2px solid #0f172a;
+  background: rgba(15, 23, 42, 0.08);
+  font-weight: 800;
+}
+
+.wf-btn-danger {
+  border: 2px solid #b91c1c;
+  color: #b91c1c;
+  background: rgba(255, 255, 255, 0.78);
+  font-weight: 800;
+}
+
+.wf-btn-danger.is-charging {
+  background: rgba(185, 28, 28, 0.14);
+  border-color: #991b1b;
+  color: #991b1b;
+}
+
+.wf-btn:disabled,
+.wf-btn-disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ── Top Wireframe HUD (Landscape Compact Single Row) ── */
+.wf-hud-top {
+  position: absolute;
+  top: max(4px, env(safe-area-inset-top, 4px));
+  left: max(6px, env(safe-area-inset-left, 6px));
+  right: max(6px, env(safe-area-inset-right, 6px));
+  pointer-events: none;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.wf-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.wf-match-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  height: 26px;
+}
+
+.wf-sd-badge {
+  border: 1.5px solid #b91c1c;
+  color: #b91c1c;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.wf-wind-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  height: 26px;
+}
+
+.wf-queue-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wf-queue-chip {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1.5px solid #0f172a;
+  color: #0f172a;
+  border-radius: 6px;
+  padding: 2px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wf-queue-chip.wf-chip-active {
+  border: 2px solid #0f172a;
+  background: rgba(15, 23, 42, 0.10);
+  font-weight: 800;
+}
+
+.wf-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.wf-hud-action-btn {
+  height: 26px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+/* ── Bottom Wireframe Control Panel (Gear Joystick + Recessed Bridge + Split Orb) ── */
+.wf-dock-bottom {
+  position: absolute;
+  bottom: max(4px, env(safe-area-inset-bottom, 4px));
+  left: max(6px, env(safe-area-inset-left, 6px));
+  right: max(6px, env(safe-area-inset-right, 6px));
+  pointer-events: none;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  --wf-wheel-size: 92px;
+}
+
+.wf-dock-deck {
+  pointer-events: none;
+  width: 100%;
+  max-width: 1080px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* ── Left: 16-Tooth Gear 4-Way Wireframe Joystick ── */
+.wf-joy-wrap {
+  pointer-events: auto;
+  position: relative;
+  width: var(--wf-wheel-size);
+  height: var(--wf-wheel-size);
+  flex-shrink: 0;
+  border-radius: 50%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wf-joy-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.wf-joy-sector {
+  transition: opacity 80ms ease;
+}
+
+.wf-joy-sector.is-disabled {
+  opacity: 0.35;
+}
+
+.wf-joy-wedge {
+  fill: transparent;
+  transition: fill 60ms ease;
+}
+
+.wf-joy-sector.is-pressed .wf-joy-wedge {
+  fill: rgba(15, 23, 42, 0.14);
+}
+
+.wf-joy-glyph {
+  fill: #0f172a;
+  pointer-events: none;
+}
+
+.wf-joy-quad {
+  position: absolute;
+  inset: 4px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: none;
+  z-index: 2;
+}
+
+.wf-joy-quad:disabled {
+  cursor: default;
+}
+
+.wf-joy-quad-up {
+  clip-path: polygon(0% 0%, 100% 0%, 50% 50%);
+}
+
+.wf-joy-quad-right {
+  clip-path: polygon(100% 0%, 100% 100%, 50% 50%);
+}
+
+.wf-joy-quad-down {
+  clip-path: polygon(100% 100%, 0% 100%, 50% 50%);
+}
+
+.wf-joy-quad-left {
+  clip-path: polygon(0% 100%, 0% 0%, 50% 50%);
+}
+
+.wf-joy-center-btn {
+  position: absolute;
+  left: 32%;
+  top: 32%;
+  width: 36%;
+  height: 36%;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 0.95;
+  cursor: pointer;
+  touch-action: none;
+  z-index: 3;
+  transition: transform 60ms ease, background-color 60ms ease;
+}
+
+.wf-joy-center-btn:active {
+  background: rgba(15, 23, 42, 0.14);
+  transform: scale(0.95);
+}
+
+.wf-joy-center-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.wf-joy-center-deg {
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.wf-joy-center-arrow {
+  font-size: 9px;
+  font-weight: 800;
+}
+
+/* ── Center Bridge: 60fps Power Gauge + 2-Slot Weapon Bay ── */
+.wf-center-cluster {
+  pointer-events: auto;
+  flex: 1 1 auto;
+  min-width: 240px;
+  padding: 4px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.wf-power-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wf-power-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.wf-power-label {
+  flex-shrink: 0;
+}
+
+.wf-power-ticks {
+  font-size: 8.5px;
+  font-weight: 600;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.wf-angle-meta {
+  font-size: 9px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-power-gauge-wrap {
+  position: relative;
+  height: 14px;
+  display: flex;
+  align-items: center;
+}
+
+.wf-power-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border: 1.5px solid #0f172a;
+  border-radius: 4px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.wf-power-fill {
+  width: 100%;
+  height: 100%;
+  background: #0f172a;
+  transform-origin: left center;
+  transform: scaleX(0.5);
+  will-change: transform;
+}
+
+.wf-power-tick-mid {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+}
+
+.wf-prev-power-btn {
+  position: absolute;
+  top: -5px;
+  transform: translateX(-50%);
+  width: 14px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wf-prev-power-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.wf-weapon-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.wf-weapon-btn {
+  height: 29px;
+  padding: 0 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Right: Split Liquid Glass Orb + Fire/Pass Action Stack ── */
+.wf-right-cluster {
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.wf-orb-wrap {
+  pointer-events: auto;
+  position: relative;
+  width: var(--wf-wheel-size);
+  height: var(--wf-wheel-size);
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.wf-orb-wrap.wf-orb-leak {
+  outline: 2px dashed #d97706;
+  outline-offset: 1px;
+  animation: wfLeakPulse 1.1s steps(2, start) infinite;
+}
+
+.wf-orb-leak-tag {
+  fill: #d97706;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-size: 7.5px;
+  font-weight: 800;
+}
+
+@keyframes wfLeakPulse {
+  0%,
+  100% {
+    outline-color: #d97706;
+  }
+  50% {
+    outline-color: #0f172a;
+  }
+}
+
+.wf-orb-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wf-orb-wave-slide {
+  animation: wfWaveSlide 2.8s linear infinite;
+  will-change: transform;
+}
+
+.wf-orb-wave-alt {
+  animation-duration: 3.4s;
+  animation-delay: -1.3s;
+}
+
+.wf-orb-bubble {
+  animation: wfBubbleRise 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.wf-orb-bubble-b {
+  animation-duration: 3.1s;
+  animation-delay: -1.1s;
+}
+
+.wf-orb-tag {
+  fill: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.wf-orb-val {
+  fill: #0f172a;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+@keyframes wfWaveSlide {
+  from {
+    transform: translateX(0px);
+  }
+  to {
+    transform: translateX(-48px);
+  }
+}
+
+@keyframes wfBubbleRise {
+  0% {
+    transform: translateY(6px);
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-9px);
+    opacity: 0.1;
+  }
+}
+
+.wf-fire-cluster {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px;
+  width: 90px;
+}
+
+.wf-fire-btn {
+  height: 32px;
+  font-size: 10px;
+  padding: 0 4px;
+}
+
+.wf-act-btn {
+  height: 22px;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 0 4px;
+}
+
+.wf-pass-btn {
+  height: 20px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+}
+
+/* ── Wireframe GameOver Modal ── */
+.wf-gameover-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.72);
+  padding: 12px;
+}
+
+.wf-gameover-modal[hidden] {
+  display: none;
+}
+
+.wf-gameover-card {
+  width: min(460px, 100%);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.wf-gameover-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border-bottom: 1.5px solid #0f172a;
+  padding-bottom: 4px;
+}
+
+.wf-gameover-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.wf-gameover-row {
+  padding: 3px 6px;
+  border: 1px solid #0f172a;
+  border-radius: 6px;
+  background: transparent;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-rematch-btn {
+  height: 32px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+@media (max-height: 430px) {
+  .wf-dock-bottom {
+    --wf-wheel-size: 86px;
+  }
+
+  .wf-center-cluster {
+    padding: 3px 6px;
+    gap: 3px;
+  }
+
+  .wf-weapon-btn {
+    height: 27px;
+  }
+
+  .wf-fire-cluster {
+    padding: 3px;
+    gap: 2px;
+    width: 84px;
+  }
+
+  .wf-fire-btn {
+    height: 30px;
+  }
+
+  .wf-act-btn {
+    height: 21px;
+  }
+
+  .wf-pass-btn {
+    height: 19px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .wf-match-info,
+  .wf-wind-box,
+  .wf-hud-action-btn {
+    height: 28px;
+    font-size: 10.5px;
+  }
+
+  .wf-queue-chip {
+    height: 26px;
+    font-size: 10px;
+  }
+
+  .wf-fire-cluster {
+    width: 98px;
+  }
+}

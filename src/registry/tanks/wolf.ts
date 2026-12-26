@@ -1,0 +1,148 @@
+import { wolfTrait } from '../../engine/traits/behaviors/WolfTrait.js';
+import { homingGuidanceBehavior, standardBehavior } from '../../engine/weapons/behaviors/index.js';
+import type { TankModule } from '../TankModule.js';
+
+export const wolfTankModule: TankModule = {
+  id: 'wolf',
+  meta: {
+    name: '늑대',
+    title: '무리 소환 MLRS 로켓',
+    accentColor: '#d6b888',
+  },
+  chassis: {
+    id: 'wolf',
+    name: '늑대',
+    title: '무리 소환 MLRS 로켓',
+    accentColor: '#d6b888',
+    maxHp: 940,
+    moveSpeed: 102,
+    fuelMax: 245,
+    climbAngleDeg: 54,
+    baseDelay: 465,
+    windFactor: 1.0,
+    barrelPivotOffset: { x: 7, y: -27 },
+    barrelLength: 24,
+    bodyRadius: 21,
+  },
+  trait: wolfTrait,
+  sprites: {
+    sideAsset: '',
+    quarterAsset: '',
+    drawW: 82,
+    drawH: 52,
+    nativeAngleDeg: 16,
+  },
+  locomotion: {
+    kind: 'tracked',
+    wheels: [
+      { x: -0.4, y: -0.19, r: 0.075, isSprocket: true },
+      { x: -0.27, y: -0.11, r: 0.08 },
+      { x: -0.12, y: -0.11, r: 0.08 },
+      { x: 0.04, y: -0.11, r: 0.08 },
+      { x: 0.19, y: -0.11, r: 0.08 },
+      { x: 0.33, y: -0.18, r: 0.075, isSprocket: true },
+    ],
+    loop: {
+      leftBotX: -0.33,
+      rightBotX: 0.27,
+      leftTopX: -0.45,
+      rightTopX: 0.39,
+      botY: -0.02,
+      topY: -0.23,
+      skirtedTop: true,
+    },
+  },
+  ambientVfx: {
+    kind: 'none',
+  },
+  weapons: [
+    {
+      slot: 1,
+      name: '로켓 살보 4연발',
+      shortName: '4연장 살보',
+      description: '4발의 비유도 고폭 로켓을 퍼부어 넓은 지형 붕괴와 고화력(최대 312)을 노림',
+      damage: 78,
+      explosionRadius: 24,
+      speedMultiplier: 1.0,
+      windMultiplier: 1.0,
+      delayCost: 445,
+      projectileCount: 4,
+      spreadAngleDeg: 3.5,
+      sequentialBurst: false,
+      behavior: standardBehavior,
+      color: '#f87171',
+      trailColor: 'rgba(248, 113, 113, 0.86)',
+      vfx: {
+        muzzleStyle: 'standard_blast',
+        muzzleAccent: '#f87171',
+        projectileShape: 'finned_rocket',
+        trailStyle: 'standard_smoke',
+        explosion: {
+          fireballColor: '#f97316',
+          innerRingColor: '#fef08a',
+          outerRingScale: 2.25,
+          fireballScale: 1.45,
+          sparkCount: 34,
+          smokeCount: 14,
+          smokeColor: '#334155',
+        },
+      },
+      fireAudio: {
+        layers: [
+          { kind: 'noise', offsetSec: 0, filter: 'highpass', startHz: 1100, endHz: 2900, durSec: 0.22, peakGain: 0.2, q: 1.5 },
+          { kind: 'osc', offsetSec: 0, wave: 'sawtooth', startHz: 360, endHz: 620, durSec: 0.18, peakGain: 0.14 },
+        ],
+      },
+      impactAudio: {
+        coreBoomLowpassHz: 520,
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'sawtooth', startHz: 440, endHz: 82, durSec: 0.22, peakGain: 0.16 },
+        ],
+      },
+    },
+    {
+      slot: 2,
+      name: '울프 호밍 듀오',
+      shortName: '호밍 2연발',
+      description: '위력은 약하지만(최대 190) 정점 이후 2발 모두 적을 끈질기게 추적 명중',
+      damage: 95,
+      explosionRadius: 30,
+      speedMultiplier: 0.98,
+      windMultiplier: 0.88,
+      delayCost: 520,
+      projectileCount: 2,
+      spreadAngleDeg: 5.5,
+      sequentialBurst: true,
+      behavior: homingGuidanceBehavior,
+      color: '#ef4444',
+      trailColor: 'rgba(251, 146, 60, 0.92)',
+      vfx: {
+        muzzleStyle: 'standard_blast',
+        muzzleAccent: '#ef4444',
+        projectileShape: 'finned_rocket',
+        trailStyle: 'standard_smoke',
+        explosion: {
+          fireballColor: '#f97316',
+          innerRingColor: '#fef08a',
+          outerRingScale: 2.25,
+          fireballScale: 1.45,
+          sparkCount: 34,
+          smokeCount: 14,
+          smokeColor: '#334155',
+        },
+      },
+      fireAudio: {
+        layers: [
+          { kind: 'noise', offsetSec: 0, filter: 'highpass', startHz: 1100, endHz: 2900, durSec: 0.22, peakGain: 0.2, q: 1.5 },
+          { kind: 'osc', offsetSec: 0, wave: 'sawtooth', startHz: 360, endHz: 620, durSec: 0.18, peakGain: 0.14 },
+        ],
+      },
+      impactAudio: {
+        coreBoomLowpassHz: 520,
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'sawtooth', startHz: 440, endHz: 82, durSec: 0.22, peakGain: 0.16 },
+        ],
+      },
+    },
+  ],
+};

@@ -1,0 +1,12 @@
+export { ChameleonTrait, chameleonTrait } from './ChameleonTrait.js';
+export { CrocodileTrait, crocodileTrait } from './CrocodileTrait.js';
+export { EagleTrait, eagleTrait } from './EagleTrait.js';
+export { ElephantTrait, elephantTrait } from './ElephantTrait.js';
+export { GiraffeTrait, giraffeTrait } from './GiraffeTrait.js';
+export { LeopardTrait, leopardTrait } from './LeopardTrait.js';
+export { LionTrait, lionTrait } from './LionTrait.js';
+export { MoleTrait, moleTrait } from './MoleTrait.js';
+export { RhinoTrait, rhinoTrait } from './RhinoTrait.js';
+export { SharkTrait, sharkTrait } from './SharkTrait.js';
+export { TurtleTrait, turtleTrait } from './TurtleTrait.js';
+export { WolfTrait, wolfTrait } from './WolfTrait.js';

@@ -1,0 +1,148 @@
+import { lionTrait } from '../../engine/traits/behaviors/LionTrait.js';
+import { crossoverFlightBehavior, standardBehavior } from '../../engine/weapons/behaviors/index.js';
+import type { TankModule } from '../TankModule.js';
+
+export const lionTankModule: TankModule = {
+  id: 'lion',
+  meta: {
+    name: '사자',
+    title: '중장갑 강습 화력',
+    accentColor: '#f97316',
+  },
+  chassis: {
+    id: 'lion',
+    name: '사자',
+    title: '중장갑 강습 화력',
+    accentColor: '#f97316',
+    maxHp: 1160,
+    moveSpeed: 80,
+    fuelMax: 210,
+    climbAngleDeg: 48,
+    baseDelay: 495,
+    windFactor: 0.85,
+    barrelPivotOffset: { x: 8, y: -24 },
+    barrelLength: 27,
+    bodyRadius: 22,
+  },
+  trait: lionTrait,
+  sprites: {
+    sideAsset: '',
+    quarterAsset: '',
+    drawW: 86,
+    drawH: 46,
+    nativeAngleDeg: 14,
+  },
+  locomotion: {
+    kind: 'tracked',
+    wheels: [
+      { x: -0.41, y: -0.23, r: 0.085, isSprocket: true },
+      { x: -0.29, y: -0.13, r: 0.09 },
+      { x: -0.13, y: -0.13, r: 0.09 },
+      { x: 0.04, y: -0.13, r: 0.09 },
+      { x: 0.2, y: -0.13, r: 0.09 },
+      { x: 0.31, y: -0.22, r: 0.082, isSprocket: true },
+    ],
+    loop: {
+      leftBotX: -0.34,
+      rightBotX: 0.26,
+      leftTopX: -0.46,
+      rightTopX: 0.36,
+      botY: -0.025,
+      topY: -0.29,
+      skirtedTop: false,
+    },
+  },
+  ambientVfx: {
+    kind: 'none',
+  },
+  weapons: [
+    {
+      slot: 1,
+      name: '해비 고폭탄',
+      shortName: '해비 HE',
+      description: '넓은 폭발 범위로 어느 거리에서나 안정적인 단일 화력을 보장하는 주력 고폭탄',
+      damage: 285,
+      explosionRadius: 42,
+      speedMultiplier: 0.99,
+      windMultiplier: 0.92,
+      delayCost: 460,
+      projectileCount: 1,
+      spreadAngleDeg: 0,
+      sequentialBurst: false,
+      behavior: standardBehavior,
+      color: '#fb923c',
+      trailColor: 'rgba(251, 146, 60, 0.88)',
+      vfx: {
+        muzzleStyle: 'standard_blast',
+        muzzleAccent: '#fb923c',
+        projectileShape: 'standard_shell',
+        trailStyle: 'ember',
+        explosion: {
+          fireballColor: '#f97316',
+          innerRingColor: '#fef08a',
+          outerRingScale: 2.25,
+          fireballScale: 1.45,
+          sparkCount: 34,
+          smokeCount: 14,
+          smokeColor: '#334155',
+        },
+      },
+      fireAudio: {
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'triangle', startHz: 185, endHz: 42, durSec: 0.24, peakGain: 0.38 },
+          { kind: 'noise', offsetSec: 0, filter: 'lowpass', startHz: 950, endHz: 180, durSec: 0.2, peakGain: 0.22 },
+        ],
+      },
+      impactAudio: {
+        coreBoomLowpassHz: 520,
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'triangle', startHz: 150, endHz: 40, durSec: 0.26, peakGain: 0.24 },
+        ],
+      },
+    },
+    {
+      slot: 2,
+      name: '3연발 교차 폭격',
+      shortName: '3연발 교차탄',
+      description: '3발이 공중에서 X자로 교차 비행! 전탄 명중 시 최강(345)이나 맞추기 까다로움',
+      damage: 115,
+      explosionRadius: 28,
+      speedMultiplier: 0.97,
+      windMultiplier: 0.95,
+      delayCost: 535,
+      projectileCount: 3,
+      spreadAngleDeg: 7.5,
+      sequentialBurst: false,
+      behavior: crossoverFlightBehavior,
+      color: '#ea580c',
+      trailColor: 'rgba(234, 88, 12, 0.88)',
+      vfx: {
+        muzzleStyle: 'standard_blast',
+        muzzleAccent: '#ea580c',
+        projectileShape: 'standard_shell',
+        trailStyle: 'standard_smoke',
+        explosion: {
+          fireballColor: '#f97316',
+          innerRingColor: '#fef08a',
+          outerRingScale: 2.25,
+          fireballScale: 1.45,
+          sparkCount: 34,
+          smokeCount: 14,
+          smokeColor: '#334155',
+        },
+      },
+      fireAudio: {
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'triangle', startHz: 185, endHz: 42, durSec: 0.24, peakGain: 0.38 },
+          { kind: 'noise', offsetSec: 0, filter: 'lowpass', startHz: 950, endHz: 180, durSec: 0.2, peakGain: 0.22 },
+        ],
+      },
+      impactAudio: {
+        coreBoomLowpassHz: 520,
+        layers: [
+          { kind: 'osc', offsetSec: 0, wave: 'triangle', startHz: 150, endHz: 40, durSec: 0.26, peakGain: 0.24 },
+        ],
+      },
+    },
+  ],
+};
