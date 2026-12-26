@@ -702,14 +702,13 @@ export class Tank implements CombatantTargetView {
       return { bungeeKilled: false };
     }
     const surface = terrain.findSurfaceBelow(this._x, Math.max(0, this._y - 6));
+    const waterLine = terrain.waterLevelY + 12;
     if (
       this.tankId !== 'shark' &&
-      ((surface !== null &&
-        surface >= terrain.waterLevelY + 12 &&
-        terrain.isWaterWorld(this._x, terrain.waterLevelY + 12)) ||
-        (surface === null && terrain.isWaterWorld(this._x, terrain.waterLevelY + 12)))
+      (surface === null || surface >= waterLine) &&
+      terrain.isWaterWorld(this._x, waterLine)
     ) {
-      this._y = terrain.waterLevelY + 12;
+      this._y = waterLine;
       this._vy = 0;
       this._hp = 0;
       this._alive = false;
@@ -794,33 +793,7 @@ export class Tank implements CombatantTargetView {
 
   public toReadView(): ReadonlyTankView {
     return {
-      slotIndex: this.slotIndex,
-      id: this.id,
-      name: this.name,
-      kind: this.kind,
-      aiDifficulty: this.aiDifficulty,
-      tankId: this.tankId,
-      team: this.team,
-      color: this.color,
-      x: this._x,
-      y: this._y,
-      vx: this._vx,
-      vy: this._vy,
-      facing: this._facing,
-      aimAngleDeg: this._aimAngleDeg,
-      aimRevision: this._aimRevision,
-      hp: this._hp,
-      maxHp: this.maxHp,
-      alive: this._alive,
-      ...(this._deathReason !== undefined ? { deathReason: this._deathReason } : {}),
-      delay: this._delay,
-      fuel: this._fuel,
-      fuelMax: this.fuelMax,
-      lastPower: this._lastPower,
-      selectedWeapon: this._selectedWeapon,
-      kills: this._kills,
-      damageDealt: this._damageDealt,
-      slopeDeg: this._slopeDeg,
+      ...this.toSnapshot(),
       bodyRadius: this.bodyRadius,
       defenseMode: this._defenseMode,
       stealthed: this._stealthed,

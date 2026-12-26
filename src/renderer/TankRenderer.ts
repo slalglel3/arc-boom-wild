@@ -11,7 +11,6 @@ import type {
   TrackLocomotionProfile,
 } from '../registry/TankModule.js';
 import { TankRegistry, tankRegistry } from '../registry/TankRegistry.js';
-import type { LoadedAssets } from './AssetStore.js';
 import type { VfxSystem } from './VfxSystem.js';
 
 export interface TankMotionState {
@@ -605,7 +604,6 @@ export class TankRenderer {
   public renderAll(
     ctx: CanvasRenderingContext2D,
     view: ReadonlyMatchView,
-    _assets: LoadedAssets | null,
     vfx: VfxSystem,
     nowMs: number,
     options: TankRenderOptions,

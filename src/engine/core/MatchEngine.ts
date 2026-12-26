@@ -722,7 +722,7 @@ export class MatchEngine {
         if (proj.isImpacted()) {
           continue;
         }
-        const seed = proj.toLiveView().seed;
+        const seed = proj.getSeed();
         const stepRes = proj.step(SIM_DT, ctx, shooterTank);
 
         if (stepRes.launchedNow) {
@@ -735,14 +735,14 @@ export class MatchEngine {
         }
 
         if (stepRes.enteredWaterNow) {
-          const live = proj.toLiveView();
+          const pos = proj.getPosition();
           this.emitDomainEvent(
             {
               id: this.nextEventId++,
               kind: 'WaterEntered',
               projectileId: seed.id,
-              x: live.x,
-              y: live.y,
+              x: pos.x,
+              y: pos.y,
             },
             events,
           );

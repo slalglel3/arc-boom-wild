@@ -138,6 +138,10 @@ export class TerrainMask {
     };
   }
 
+  public getCraterCount(): number {
+    return this.craterList.length;
+  }
+
   public getCraters(): readonly Crater[] {
     return [...this.craterList];
   }

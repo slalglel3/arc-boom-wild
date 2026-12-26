@@ -2,7 +2,7 @@ import { SoundController } from '../audio/SoundController.js';
 import { SoundSynth } from '../audio/SoundSynth.js';
 import type { DomainEvent } from '../engine/core/DomainEvents.js';
 import type { TeamMode } from '../engine/core/MatchViews.js';
-import type { CombatantConfig } from '../engine/entities/Tank.js';
+import type { CombatantConfig, ReadonlyTankView } from '../engine/entities/Tank.js';
 import type { MapId } from '../engine/terrain/MapGenerator.js';
 import { mapRegistry } from '../engine/terrain/MapRegistry.js';
 import type { TankId, WeaponSlot } from '../engine/weapons/WeaponBehavior.js';
@@ -13,7 +13,6 @@ import { LocalMatchSession } from '../net/LocalMatchSession.js';
 import type { IMatchSession } from '../net/MatchSession.js';
 import { OnlineMatchSession } from '../net/OnlineMatchSession.js';
 import { SLOT_COLORS, tankRegistry } from '../registry/TankRegistry.js';
-import { AssetStore } from '../renderer/AssetStore.js';
 import type { CameraMode } from '../renderer/CameraController.js';
 import type { DebugOverlayConfig } from '../renderer/DebugOverlayRenderer.js';
 import { WorldRenderer } from '../renderer/WorldRenderer.js';
@@ -48,7 +47,6 @@ const EVENT_RING_LIMIT = 64;
 export class ObjectSandboxHost {
   private readonly container: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
-  private readonly assetStore: AssetStore;
   private readonly soundSynth: SoundSynth;
   private readonly chargeController: ChargeController;
   private readonly topHud: WireframeTopHud;
@@ -141,7 +139,6 @@ export class ObjectSandboxHost {
     this.container = container;
     this.canvas = document.createElement('canvas');
 
-    this.assetStore = new AssetStore();
     this.soundSynth = new SoundSynth();
     this.chargeController = new ChargeController({ initialPower: 50 });
 
@@ -389,36 +386,36 @@ export class ObjectSandboxHost {
     this.session.executeTrait();
   }
 
-  private flipControlledFacing(): void {
+  private getControllableHumanTank(): ReadonlyTankView | null {
     const view = this.session.getReadView();
     if (!view || view.phase === 'gameover') {
-      return;
+      return null;
     }
     const slotIndex = this.session.mySlotIndex;
     if (slotIndex === null) {
-      return;
+      return null;
     }
     const tank = view.combatants.find((c) => c.slotIndex === slotIndex);
     if (!tank || !tank.alive || tank.kind !== 'human') {
+      return null;
+    }
+    return tank;
+  }
+
+  private flipControlledFacing(): void {
+    const tank = this.getControllableHumanTank();
+    if (!tank) {
       return;
     }
-    this.session.updateAim(slotIndex, { facing: tank.facing === 1 ? -1 : 1 });
+    this.session.updateAim(tank.slotIndex, { facing: tank.facing === 1 ? -1 : 1 });
   }
 
   private selectControlledWeapon(weaponSlot: WeaponSlot): void {
-    const view = this.session.getReadView();
-    if (!view || view.phase === 'gameover') {
+    const tank = this.getControllableHumanTank();
+    if (!tank || tank.selectedWeapon === weaponSlot) {
       return;
     }
-    const slotIndex = this.session.mySlotIndex;
-    if (slotIndex === null) {
-      return;
-    }
-    const tank = view.combatants.find((c) => c.slotIndex === slotIndex);
-    if (!tank || !tank.alive || tank.kind !== 'human' || tank.selectedWeapon === weaponSlot) {
-      return;
-    }
-    this.session.updateAim(slotIndex, { weaponSlot });
+    this.session.updateAim(tank.slotIndex, { weaponSlot });
   }
 
   private mountLocalSession(scenario: ResolvedScenario): void {
@@ -457,7 +454,6 @@ export class ObjectSandboxHost {
     this.session = nextSession;
     this.unsubEvents = nextSession.subscribeEvents((ev) => {
       this.recordEvent(ev);
-      this.syncUi();
     });
     this.unsubState = nextSession.subscribeState(() => {
       this.syncUi();
@@ -466,7 +462,6 @@ export class ObjectSandboxHost {
     this.renderer = new WorldRenderer({
       canvas: this.canvas,
       session: nextSession,
-      assetStore: this.assetStore,
       getAimPowerPreview: () => this.chargeController.getPower(),
       canPreAim: () => nextSession.mySlotIndex !== null,
       debugConfig: {

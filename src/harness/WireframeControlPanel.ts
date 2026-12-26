@@ -1,3 +1,4 @@
+import { computeWorldAimDeg } from '../engine/core/AimGeometry.js';
 import type { ReadonlyMatchView } from '../engine/core/MatchViews.js';
 import type { ReadonlyTankView } from '../engine/entities/Tank.js';
 import type { WeaponBehaviorId, WeaponSlot } from '../engine/weapons/WeaponBehavior.js';
@@ -42,13 +43,6 @@ const BEHAVIOR_BADGE_MAP: Readonly<Record<WeaponBehaviorId, string>> = {
 };
 
 let orbClipIdCounter = 0;
-
-function computeWorldAimDeg(tank: ReadonlyTankView): number {
-  const clampedSlope = Math.max(-65, Math.min(65, tank.slopeDeg));
-  return tank.facing === 1
-    ? tank.aimAngleDeg - clampedSlope
-    : tank.aimAngleDeg + clampedSlope;
-}
 
 function buildCogwheelPath(cx: number, cy: number, rRoot: number, rOuter: number, teeth: number): string {
   const step = (Math.PI * 2) / teeth;
@@ -670,7 +664,9 @@ export class WireframeControlPanel {
     }
 
     if (displayTank) {
-      const worldDeg = Math.round(computeWorldAimDeg(displayTank));
+      const worldDeg = Math.round(
+        computeWorldAimDeg(displayTank.facing, displayTank.aimAngleDeg, displayTank.slopeDeg),
+      );
       const turretDeg = Math.round(displayTank.aimAngleDeg);
       const slopeDeg = Math.round(displayTank.slopeDeg);
       const arrow = displayTank.facing === 1 ? '→' : '←';

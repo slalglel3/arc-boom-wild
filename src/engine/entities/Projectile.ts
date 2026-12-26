@@ -238,6 +238,10 @@ export class Projectile {
     };
   }
 
+  public getSeed(): ProjectileSeed {
+    return this.seed;
+  }
+
   public isInWater(): boolean {
     return this.inWater;
   }

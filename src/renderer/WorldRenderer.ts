@@ -5,7 +5,6 @@ import type { MapDefinition } from '../engine/terrain/MapGenerator.js';
 import { MapRegistry, mapRegistry } from '../engine/terrain/MapRegistry.js';
 import type { IMatchSession } from '../net/MatchSession.js';
 import { TankRegistry, tankRegistry } from '../registry/TankRegistry.js';
-import type { AssetStore } from './AssetStore.js';
 import { CameraController } from './CameraController.js';
 import type { CameraMode } from './CameraController.js';
 import { DebugOverlayRenderer } from './DebugOverlayRenderer.js';
@@ -18,7 +17,6 @@ import { VfxSystem } from './VfxSystem.js';
 export interface WorldRendererOptions {
   readonly canvas: HTMLCanvasElement;
   readonly session: IMatchSession;
-  readonly assetStore?: AssetStore;
   readonly getAimPowerPreview?: () => number;
   readonly canPreAim?: () => boolean;
   readonly debugConfig?: Partial<DebugOverlayConfig>;
@@ -62,6 +60,7 @@ export class WorldRenderer {
   private hitstopUntilMs = 0;
   private currentMatchKey = '';
   private disposed = false;
+  private cachedMetrics: { viewW: number; viewH: number; dpr: number } | null = null;
 
   private activePointerId: number | null = null;
   private lastClientX = 0;
@@ -225,7 +224,7 @@ export class WorldRenderer {
       this.session.stepVisualMirror(dt);
     }
 
-    const { viewW, viewH, dpr } = this.syncCanvasResolution();
+    const { viewW, viewH, dpr } = this.getCanvasMetrics();
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
       return;
@@ -271,7 +270,7 @@ export class WorldRenderer {
     this.vfx.renderWindStreaks(ctx, view.wind);
     this.terrainLayer.render(ctx, mapDef);
     this.renderHazards(ctx, view.hazards, nowMs);
-    this.tankRenderer.renderAll(ctx, view, null, this.vfx, nowMs, {
+    this.tankRenderer.renderAll(ctx, view, this.vfx, nowMs, {
       mySlotIndex: this.session.mySlotIndex,
       canPreAim: this.canPreAim(),
       aimPowerPreview: this.getAimPowerPreview(),
@@ -417,13 +416,7 @@ export class WorldRenderer {
         if (!ev.impact.outOfBounds) {
           this.terrainLayer.syncFromMask(view.terrain);
         }
-        const reaction = this.vfx.handleDomainEvent(ev, view, nowMs);
-        if (reaction.traumaDelta > 0) {
-          this.camera.addTrauma(reaction.traumaDelta);
-        }
-        if (reaction.hitstopMs > 0) {
-          this.hitstopUntilMs = nowMs + reaction.hitstopMs;
-        }
+        this.applyVfxReaction(ev, view, nowMs);
         return;
       }
 
@@ -452,13 +445,7 @@ export class WorldRenderer {
 
       case 'WolfPupExploded': {
         this.terrainLayer.syncFromMask(view.terrain);
-        const reaction = this.vfx.handleDomainEvent(ev, view, nowMs);
-        if (reaction.traumaDelta > 0) {
-          this.camera.addTrauma(reaction.traumaDelta);
-        }
-        if (reaction.hitstopMs > 0) {
-          this.hitstopUntilMs = nowMs + reaction.hitstopMs;
-        }
+        this.applyVfxReaction(ev, view, nowMs);
         return;
       }
 
@@ -468,13 +455,7 @@ export class WorldRenderer {
       case 'CrocodileThrow':
       case 'StatusTicked':
       case 'TraitActivated': {
-        const reaction = this.vfx.handleDomainEvent(ev, view, nowMs);
-        if (reaction.traumaDelta > 0) {
-          this.camera.addTrauma(reaction.traumaDelta);
-        }
-        if (reaction.hitstopMs > 0) {
-          this.hitstopUntilMs = nowMs + reaction.hitstopMs;
-        }
+        this.applyVfxReaction(ev, view, nowMs);
         return;
       }
 
@@ -517,6 +498,23 @@ export class WorldRenderer {
     }
   }
 
+  private applyVfxReaction(ev: DomainEvent, view: ReadonlyMatchView, nowMs: number): void {
+    const reaction = this.vfx.handleDomainEvent(ev, view, nowMs);
+    if (reaction.traumaDelta > 0) {
+      this.camera.addTrauma(reaction.traumaDelta);
+    }
+    if (reaction.hitstopMs > 0) {
+      this.hitstopUntilMs = nowMs + reaction.hitstopMs;
+    }
+  }
+
+  private getCanvasMetrics(): { viewW: number; viewH: number; dpr: number } {
+    if (this.cachedMetrics && this.cachedMetrics.viewW > 0 && this.cachedMetrics.viewH > 0) {
+      return this.cachedMetrics;
+    }
+    return this.syncCanvasResolution();
+  }
+
   private syncCanvasResolution(): { viewW: number; viewH: number; dpr: number } {
     const dpr = Math.min(2, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
     const rect = this.canvas.getBoundingClientRect?.();
@@ -527,11 +525,13 @@ export class WorldRenderer {
         this.canvas.width = targetW;
         this.canvas.height = targetH;
       }
-      return { viewW: rect.width, viewH: rect.height, dpr };
+      this.cachedMetrics = { viewW: rect.width, viewH: rect.height, dpr };
+      return this.cachedMetrics;
     }
     const fallbackW = Math.max(1, this.canvas.width / dpr);
     const fallbackH = Math.max(1, this.canvas.height / dpr);
-    return { viewW: fallbackW, viewH: fallbackH, dpr };
+    this.cachedMetrics = { viewW: fallbackW, viewH: fallbackH, dpr };
+    return this.cachedMetrics;
   }
 
   private renderHazards(

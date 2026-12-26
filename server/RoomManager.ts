@@ -120,6 +120,7 @@ export class RoomManager {
       return;
     }
 
+    let keepTokenForReconnect = false;
     if (client.roomId) {
       const room = this.rooms.get(client.roomId);
       if (room) {
@@ -127,21 +128,22 @@ export class RoomManager {
         if (slot) {
           if (room.phase === 'lobby') {
             this.resetSlotToOpen(slot);
-            this.reassignHostIfNeeded(room);
-            this.cleanupEmptyRoom(room);
-            if (this.rooms.has(room.roomId)) {
-              this.broadcastRoomState(room);
-            }
           } else {
             slot.connected = false;
-            this.reassignHostIfNeeded(room);
-            this.cleanupEmptyRoom(room);
-            if (this.rooms.has(room.roomId)) {
-              this.broadcastRoomState(room);
-            }
+            keepTokenForReconnect = true;
+          }
+          this.reassignHostIfNeeded(room);
+          this.cleanupEmptyRoom(room);
+          if (this.rooms.has(room.roomId)) {
+            this.broadcastRoomState(room);
+          } else {
+            keepTokenForReconnect = false;
           }
         }
       }
+    }
+    if (!keepTokenForReconnect) {
+      this.tokenToClientId.delete(client.token);
     }
     this.clients.delete(clientId);
   }

@@ -20,25 +20,26 @@ export class TerrainLayer {
 
   public syncFromMask(mask: TerrainMask): void {
     const nextKey = `${mask.mapId}_${mask.seed}`;
-    const craters = mask.getCraters();
+    const craterCount = mask.getCraterCount();
     this.waterLevelY = mask.waterLevelY;
 
     if (
       this.mapKey !== nextKey ||
       !this.offscreenCanvas ||
-      craters.length < this.syncedCraterCount
+      craterCount < this.syncedCraterCount
     ) {
       this.mapKey = nextKey;
       this.offscreenCanvas = this.buildOffscreenTerrain(mask);
-      this.syncedCraterCount = craters.length;
+      this.syncedCraterCount = craterCount;
       return;
     }
 
-    if (craters.length > this.syncedCraterCount) {
-      for (let i = this.syncedCraterCount; i < craters.length; i++) {
+    if (craterCount > this.syncedCraterCount) {
+      const craters = mask.getCraters();
+      for (let i = this.syncedCraterCount; i < craterCount; i++) {
         this.carveCraterInternal(craters[i]!.toDTO(), mask.mapId);
       }
-      this.syncedCraterCount = craters.length;
+      this.syncedCraterCount = craterCount;
     }
   }
 
