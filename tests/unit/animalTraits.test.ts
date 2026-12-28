@@ -242,6 +242,14 @@ describe('All 12 Animal Robot Traits', () => {
     const jumpRes = engine.executeTrait({ slotIndex: leopard.slotIndex });
     expect(jumpRes.ok).toBe(true);
     expect(jumpRes.consumesShot).toBe(false);
+    // Mid-jump arc should be airborne/elevated before completing
+    engine.stepAmbient(0.21);
+    expect(leopard.x).toBeGreaterThan(xBefore);
+    expect(leopard.y).toBeLessThan(400);
+    // Finish jump animation
+    for (let i = 0; i < 30; i++) {
+      engine.stepAmbient(0.02);
+    }
     expect(leopard.x).toBeGreaterThan(xBefore + 40);
     expect(fuelBefore - leopard.fuel).toBeCloseTo(40, 1);
     expect(engine.getReadView().phase).toBe('aiming');
@@ -344,16 +352,38 @@ describe('All 12 Animal Robot Traits', () => {
       nextRandom: () => 0.5,
     });
 
-    expect(enemy.x).toBeGreaterThan(startEnemyX);
-    expect(startEnemyHp - enemy.hp).toBe(35);
+    const pushed1X = enemy.x;
+    const dmg1 = startEnemyHp - enemy.hp;
+    expect(pushed1X).toBeGreaterThan(startEnemyX);
+    expect(dmg1).toBe(Math.round((pushed1X - startEnemyX) * 1.5));
 
-    // Second step against the same target within the same turn must not double-hit
-    tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 4, {
+    // Moving rhino forward again continues pushing and deals additional distance-scaled damage
+    rhino.setPosition(pushed1X - 24, 400);
+    tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 8, {
       terrain,
       allTanks: [rhino, enemy],
       nextRandom: () => 0.5,
     });
-    expect(startEnemyHp - enemy.hp).toBe(35);
+    expect(enemy.x).toBeGreaterThan(pushed1X);
+    expect(startEnemyHp - enemy.hp).toBeGreaterThan(dmg1);
+  });
+
+  it('shark: submerged horizontal movement is blocked by solid terrain', () => {
+    const { terrain, tanks } = createTwoTankEngine('shark', 'lion');
+    const shark = tanks[0]!;
+    const waterY = terrain.waterLevelY + 24;
+    const cells = terrain.getCellsView() as Uint8Array;
+    // Clear open water column at x=500 and place solid rock wall starting at x=512
+    for (let cy = Math.floor((waterY - 24) / terrain.cellSize); cy <= Math.floor((waterY + 24) / terrain.cellSize); cy++) {
+      for (let cx = Math.floor(460 / terrain.cellSize); cx <= Math.floor(540 / terrain.cellSize); cx++) {
+        cells[cy * terrain.cols + cx] = cx * terrain.cellSize >= 512 ? 1 : 0;
+      }
+    }
+    shark.setSubmerged(true);
+    shark.setPosition(505, waterY);
+    const moveRes = shark.move(terrain, 1, 0.1);
+    expect(moveRes.moved).toBe(false);
+    expect(shark.x).toBe(505);
   });
 
   it('crocodile: executeTrait (BITE) only works within 48px, thrashes then throws victim for 160 dmg, emits CrocodileThrow, and consumes shot', () => {

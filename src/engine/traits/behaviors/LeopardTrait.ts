@@ -1,6 +1,15 @@
 import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
+import type { TerrainMask } from '../../terrain/TerrainMask.js';
 import type { TraitActionResult, TraitContext } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
+
+export interface LeopardJumpPlan {
+  readonly startX: number;
+  readonly startY: number;
+  readonly landedX: number;
+  readonly landedY: number;
+  readonly arcHeight: number;
+}
 
 export class LeopardTrait extends BaseAnimalTrait {
   public static readonly MAX_JUMP_DIST_PX = 80;
@@ -10,6 +19,39 @@ export class LeopardTrait extends BaseAnimalTrait {
   public readonly id = 'leopard' as const;
   public readonly mode = 'active_move' as const;
   public readonly label = 'JUMP';
+  public readonly showJumpPreview = true;
+
+  public static computeJumpPlan(
+    tank: Pick<ReadonlyTankView, 'x' | 'y' | 'facing'>,
+    terrain: TerrainMask,
+  ): LeopardJumpPlan | null {
+    const startSearchY = Math.max(0, tank.y - LeopardTrait.MAX_JUMP_HEIGHT_PX);
+
+    for (let dist = LeopardTrait.MAX_JUMP_DIST_PX; dist >= 16; dist -= 4) {
+      const tx = Math.max(24, Math.min(terrain.width - 24, tank.x + tank.facing * dist));
+      if (terrain.isSolidWorld(tx, startSearchY)) {
+        continue;
+      }
+      const surface = terrain.findSurfaceBelow(tx, startSearchY);
+      if (
+        surface !== null &&
+        surface >= startSearchY &&
+        surface < terrain.height - 12 &&
+        !terrain.isWaterWorld(tx, surface)
+      ) {
+        const dy = Math.abs(tank.y - surface);
+        const arcHeight = Math.max(36, Math.min(72, dy * 0.45 + 36));
+        return {
+          startX: tank.x,
+          startY: tank.y,
+          landedX: tx,
+          landedY: surface,
+          arcHeight,
+        };
+      }
+    }
+    return null;
+  }
 
   public override canActivate(tank: ReadonlyTankView, _ctx: TraitContext): boolean {
     return (
@@ -31,35 +73,18 @@ export class LeopardTrait extends BaseAnimalTrait {
       return { ok: false, consumesShot: false, label: this.label, reason: 'insufficient_fuel' };
     }
 
-    const startSearchY = Math.max(0, tank.y - LeopardTrait.MAX_JUMP_HEIGHT_PX);
-    let landedX: number | null = null;
-    let landedY: number | null = null;
-
-    for (let dist = LeopardTrait.MAX_JUMP_DIST_PX; dist >= 20; dist -= 4) {
-      const tx = Math.max(24, Math.min(ctx.terrain.width - 24, tank.x + tank.facing * dist));
-      if (ctx.terrain.isSolidWorld(tx, startSearchY)) {
-        continue;
-      }
-      const surface = ctx.terrain.findSurfaceBelow(tx, startSearchY);
-      if (
-        surface !== null &&
-        surface >= startSearchY &&
-        surface < ctx.terrain.height - 12 &&
-        !ctx.terrain.isWaterWorld(tx, surface)
-      ) {
-        landedX = tx;
-        landedY = surface;
-        break;
-      }
-    }
-
-    if (landedX === null || landedY === null) {
+    const plan = LeopardTrait.computeJumpPlan(tank, ctx.terrain);
+    if (!plan) {
       return { ok: false, consumesShot: false, label: this.label, reason: 'no_landing_spot' };
     }
 
-    tank.setPosition(landedX, landedY, ctx.terrain);
-    tank.refreshSlope(ctx.terrain);
     tank.consumeFuel(LeopardTrait.FUEL_COST);
+    if (ctx.startLeopardJump) {
+      ctx.startLeopardJump(tank, plan.landedX, plan.landedY, plan.arcHeight);
+    } else {
+      tank.setPosition(plan.landedX, plan.landedY, ctx.terrain);
+      tank.refreshSlope(ctx.terrain);
+    }
     ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'JUMP');
     return {
       ok: true,

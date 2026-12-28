@@ -3,7 +3,7 @@ import type { IncomingDamageModifier, TraitActionResult, TraitContext } from '..
 import { BaseAnimalTrait } from '../AnimalTrait.js';
 
 export class EagleTrait extends BaseAnimalTrait {
-  public static readonly TAKEOFF_HEIGHT_PX = 90;
+  public static readonly TAKEOFF_HEIGHT_PX = 18;
 
   public readonly id = 'eagle' as const;
   public readonly mode = 'active_move' as const;

@@ -530,8 +530,16 @@ export class Tank implements CombatantTargetView {
     const nextX = Math.max(24, Math.min(terrain.width - 24, this._x + stepDx));
 
     if (this._submerged) {
+      const clampedY = Math.max(terrain.waterLevelY, Math.min(terrain.height - 16, this._y));
+      // Prevent shark from swimming into solid terrain/rocks
+      if (
+        terrain.isSolidWorld(nextX, clampedY) ||
+        terrain.isSolidWorld(nextX, Math.max(0, clampedY - 10))
+      ) {
+        return { moved: false, settled: false, bungeeKilled: false };
+      }
       this._x = nextX;
-      this._y = Math.max(terrain.waterLevelY, Math.min(terrain.height - 16, this._y));
+      this._y = clampedY;
       this._slopeDeg = 0;
       this._fuel = Math.max(0, this._fuel - stepRunPx * 0.45);
       return { moved: true, settled: false, bungeeKilled: false };

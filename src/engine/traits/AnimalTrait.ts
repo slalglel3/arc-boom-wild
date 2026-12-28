@@ -35,6 +35,12 @@ export interface TraitContext {
     toY: number,
     damage: number,
   ): void;
+  startLeopardJump?(
+    tank: Tank,
+    toX: number,
+    toY: number,
+    arcHeight: number,
+  ): void;
   emitTankMoved?(tank: Tank): void;
   emitTraitActivated?(slotIndex: number, traitId: TankId, label: string): void;
 }
@@ -60,6 +66,7 @@ export interface AnimalTrait {
   readonly id: TankId;
   readonly mode: TraitMode;
   readonly label: string;
+  readonly showJumpPreview?: boolean;
   getActionLabel(tank: ReadonlyTankView): string;
   canActivate(tank: ReadonlyTankView, ctx: TraitContext): boolean;
   onTurnStart?(tank: Tank, ctx: TraitContext): void;

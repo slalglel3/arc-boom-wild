@@ -103,6 +103,17 @@ interface ActiveCrocodileGrab {
   readonly throwDurationSec: number;
 }
 
+interface ActiveLeopardJump {
+  readonly slotIndex: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly toX: number;
+  readonly toY: number;
+  readonly arcHeight: number;
+  elapsedSec: number;
+  readonly durationSec: number;
+}
+
 /**
  * Normalizes combatant slot indices, team assignments, and team/slot colors for the given mode.
  */
@@ -169,6 +180,7 @@ export class MatchEngine {
   private simAccumulatorSec = 0;
   private resolvingState: ResolvingState | null = null;
   private activeGrab: ActiveCrocodileGrab | null = null;
+  private activeJump: ActiveLeopardJump | null = null;
 
   constructor(options: MatchEngineOptions, restoreSnapshot?: MatchSnapshotDTO) {
     this.tankReg = options.tankRegistry ?? tankRegistry;
@@ -414,7 +426,7 @@ export class MatchEngine {
   }
 
   public isAmbientIdle(): boolean {
-    if (this.activeGrab !== null) {
+    if (this.activeGrab !== null || this.activeJump !== null) {
       return false;
     }
     for (const tank of this.tanks) {
@@ -432,6 +444,12 @@ export class MatchEngine {
     }
     const dt = Math.min(0.05, Math.max(0, dtSec));
     let stateChanged = false;
+
+    if (this.activeJump) {
+      if (this.stepActiveJump(dt, events)) {
+        stateChanged = true;
+      }
+    }
 
     if (this.activeGrab) {
       if (this.stepActiveGrab(dt, events)) {
@@ -1137,6 +1155,19 @@ export class MatchEngine {
           throwDurationSec: 0.55,
         };
       },
+      startLeopardJump: (tank, toX, toY, arcHeight) => {
+        this.activeJump = {
+          slotIndex: tank.slotIndex,
+          startX: tank.x,
+          startY: tank.y,
+          toX,
+          toY,
+          arcHeight,
+          elapsedSec: 0,
+          durationSec: 0.42,
+        };
+        this.emitTankMovedEvent(tank, stepEvents);
+      },
       emitTankMoved: (tank) => {
         this.emitTankMovedEvent(tank, stepEvents);
       },
@@ -1455,6 +1486,35 @@ export class MatchEngine {
     this.eventBus.emit(event);
   }
 
+  private stepActiveJump(dtSec: number, events: DomainEvent[]): boolean {
+    const jump = this.activeJump;
+    if (!jump) {
+      return false;
+    }
+    const tank = this.findTank(jump.slotIndex);
+    if (!tank || !tank.alive) {
+      this.activeJump = null;
+      return false;
+    }
+    jump.elapsedSec += dtSec;
+    const t = Math.min(1, jump.elapsedSec / jump.durationSec);
+    const curX = Math.max(20, Math.min(this.terrain.width - 20, jump.startX + (jump.toX - jump.startX) * t));
+    const curY = Math.max(
+      0,
+      Math.min(
+        this.terrain.height + 30,
+        jump.startY + (jump.toY - jump.startY) * t - Math.sin(t * Math.PI) * jump.arcHeight,
+      ),
+    );
+    tank.setPosition(curX, curY);
+    if (t >= 1) {
+      tank.refreshSlope(this.terrain);
+      this.activeJump = null;
+    }
+    this.emitTankMovedEvent(tank, events);
+    return true;
+  }
+
   private stepActiveGrab(dtSec: number, events: DomainEvent[]): boolean {
     const grab = this.activeGrab;
     if (!grab) {
@@ -1536,6 +1596,9 @@ export class MatchEngine {
         continue;
       }
       if (this.activeGrab && tank.slotIndex === this.activeGrab.victimSlotIndex) {
+        continue;
+      }
+      if (this.activeJump && tank.slotIndex === this.activeJump.slotIndex) {
         continue;
       }
       const grav = tank.stepGravity(this.terrain, dtSec);

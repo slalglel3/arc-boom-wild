@@ -2,6 +2,7 @@ import type { ReadonlyMatchView } from '../engine/core/MatchViews.js';
 import type { Vec2 } from '../engine/core/PhysicsConstants.js';
 import { Tank } from '../engine/entities/Tank.js';
 import type { MuzzlePose, ReadonlyTankView, TankChassisSpec } from '../engine/entities/Tank.js';
+import { LeopardTrait } from '../engine/traits/behaviors/LeopardTrait.js';
 import type { WolfPupDTO } from '../engine/entities/WolfPup.js';
 import type { TankId } from '../engine/weapons/WeaponBehavior.js';
 import type {
@@ -1096,6 +1097,61 @@ export class TankRenderer {
         ctx.fillStyle = '#0f172a';
         ctx.fillText(aimReadout, tipX + c.facing * 5, tipY);
         ctx.restore();
+
+        // Always-visible jump trajectory arc & predicted landing spot (data-driven via trait.showJumpPreview)
+        if (mod.trait.showJumpPreview && !c.burrowed && !c.submerged) {
+          const plan = LeopardTrait.computeJumpPlan(c, view.terrain);
+          if (plan) {
+            const canAfford = c.fuel >= LeopardTrait.FUEL_COST;
+            const jumpColor = canAfford ? '#d97706' : '#94a3b8';
+            ctx.save();
+            ctx.strokeStyle = jumpColor;
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            const segs = 18;
+            for (let i = 0; i <= segs; i++) {
+              const t = i / segs;
+              const px = plan.startX + (plan.landedX - plan.startX) * t - c.x;
+              const py =
+                plan.startY +
+                (plan.landedY - plan.startY) * t -
+                Math.sin(t * Math.PI) * plan.arcHeight -
+                c.y;
+              if (i === 0) {
+                ctx.moveTo(px, py);
+              } else {
+                ctx.lineTo(px, py);
+              }
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const lx = plan.landedX - c.x;
+            const ly = plan.landedY - c.y;
+            ctx.strokeStyle = jumpColor;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(lx, ly, 10, 4.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(lx - 5, ly);
+            ctx.lineTo(lx + 5, ly);
+            ctx.moveTo(lx, ly - 8);
+            ctx.lineTo(lx, ly);
+            ctx.stroke();
+
+            ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'alphabetic';
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+            ctx.strokeText('JUMP', lx, ly - 10);
+            ctx.fillStyle = jumpColor;
+            ctx.fillText('JUMP', lx, ly - 10);
+            ctx.restore();
+          }
+        }
       }
 
       // 7. Overhead wireframe nameplate, HP bar, state badges, and non-bloody [LEAK] badge

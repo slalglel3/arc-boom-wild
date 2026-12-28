@@ -41,7 +41,19 @@ export class SharkTrait extends BaseAnimalTrait {
     const next = !tank.submerged;
     tank.setSubmerged(next);
     if (next) {
-      const diveY = Math.min(ctx.terrain.height - 20, Math.max(tank.y, ctx.terrain.waterLevelY + 26));
+      let diveY = Math.min(ctx.terrain.height - 20, Math.max(tank.y, ctx.terrain.waterLevelY + 26));
+      if (ctx.terrain.isSolidWorld(tank.x, diveY)) {
+        diveY = Math.min(ctx.terrain.height - 20, ctx.terrain.waterLevelY + 8);
+      }
+      if (ctx.terrain.isSolidWorld(tank.x, diveY)) {
+        tank.setSubmerged(false);
+        return {
+          ok: false,
+          consumesShot: false,
+          label: this.getActionLabel(tank),
+          reason: 'solid_ground_below',
+        };
+      }
       tank.setPosition(tank.x, diveY, ctx.terrain);
     } else {
       const surfaceY = Math.max(0, ctx.terrain.waterLevelY - 4);
