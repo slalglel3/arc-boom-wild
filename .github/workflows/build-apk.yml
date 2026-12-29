@@ -54,10 +54,39 @@ jobs:
         run: |
           chmod +x android/gradlew
 
+      - name: Compute Android Version
+        id: version
+        run: |
+          REF="${{ github.ref_name }}"
+          if [[ "$REF" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            VNAME="${MAJOR}.${MINOR}.${PATCH}"
+            VCODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          else
+            PKG_VER=$(node -p "require('./package.json').version")
+            if [[ "$PKG_VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              MAJOR="${BASH_REMATCH[1]}"
+              MINOR="${BASH_REMATCH[2]}"
+              PATCH="${BASH_REMATCH[3]}"
+              VNAME="${PKG_VER}"
+              VCODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+            else
+              VNAME="0.4.0"
+              VCODE=400
+            fi
+          fi
+          echo "version_name=${VNAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VCODE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Android version: versionName=${VNAME}, versionCode=${VCODE}"
+
       - name: Build Android Debug APK
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon \
+            -PappVersionCode=${{ steps.version.outputs.version_code }} \
+            -PappVersionName=${{ steps.version.outputs.version_name }}
 
       - name: Prepare APK File
         run: |
@@ -89,6 +118,10 @@ jobs:
             KEY_ALIAS="${ANDROID_KEY_ALIAS:-arcboomwild}"
             KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
           else
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              echo "::error::No persistent keystore configured! Aborting tag release to prevent Android APK signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE)."
+              exit 1
+            fi
             echo "No persistent keystore found; falling back to generated debug keystore."
             KEYSTORE="$HOME/.android/debug.keystore"
             if [ ! -f "$KEYSTORE" ]; then
@@ -112,7 +145,9 @@ jobs:
             "$APK_PATH"
 
           echo "Verifying signed APK..."
-          "$APKSIGNER" verify --verbose "$APK_PATH"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
+          rm -f /tmp/arc-boom-wild.keystore
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

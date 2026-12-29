@@ -191,13 +191,16 @@ export class TurnDirector {
         if (!this.running) {
           return;
         }
-        this.executeFire({
+        const launch = this.executeFire({
           slotIndex,
           weaponSlot: shotPlan.weaponSlot,
           power: shotPlan.power,
           angleDeg: shotPlan.angleDeg,
           facing: shotPlan.facing,
         });
+        if (!launch && this.running && this.engine.getPhase() === 'aiming') {
+          this.executePass({ slotIndex });
+        }
       });
       return;
     }
