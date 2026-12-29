@@ -1,7 +1,7 @@
 import { BaseBallisticBehavior } from '../WeaponBehavior.js';
 import type {
   CombatantTargetView,
-  DamageOutcome,
+  DamageIntent,
   PostImpactEffects,
   ProjectileBehaviorContext,
   ProjectileSeed,
@@ -21,32 +21,49 @@ export class EmpChainBehavior extends BaseBallisticBehavior {
 
   protected override collectPostImpactEffects(
     seed: ProjectileSeed,
-    _hitX: number,
-    _hitY: number,
+    hitX: number,
+    hitY: number,
     damageMultiplier: number,
-    primaryEvents: readonly DamageOutcome[],
+    primaryIntents: readonly DamageIntent[],
     ctx: ProjectileBehaviorContext,
   ): PostImpactEffects {
-    if (primaryEvents.length === 0) {
+    if (primaryIntents.length === 0) {
       return {};
     }
 
     const owner = ctx.targets.find((c) => c.slotIndex === seed.ownerSlotIndex);
-    const primaryTarget = ctx.targets.find(
-      (c) => c.slotIndex === primaryEvents[0]!.targetSlotIndex,
-    );
+    // Anchor the chain arc on the primary hit closest to (hitX, hitY); tie-break by slotIndex ascending.
+    let primaryTarget: CombatantTargetView | null = null;
+    let bestAnchorDist = Infinity;
+    for (const intent of primaryIntents) {
+      const candidate = ctx.targets.find((c) => c.slotIndex === intent.targetSlotIndex);
+      if (!candidate) continue;
+      const center = candidate.getCenter();
+      const d = Math.hypot(center.x - hitX, center.y - hitY);
+      if (
+        d < bestAnchorDist ||
+        (d === bestAnchorDist &&
+          primaryTarget !== null &&
+          candidate.slotIndex < primaryTarget.slotIndex)
+      ) {
+        bestAnchorDist = d;
+        primaryTarget = candidate;
+      }
+    }
     if (!primaryTarget) {
       return {};
     }
 
-    const hitSlots = new Set(primaryEvents.map((d) => d.targetSlotIndex));
+    const hitSlots = new Set(primaryIntents.map((d) => d.targetSlotIndex));
     const primaryCenter = primaryTarget.getCenter();
     let bestChain: CombatantTargetView | null = null;
     let bestChainDist = 220;
 
     for (const candidate of ctx.targets) {
       if (!candidate.alive || hitSlots.has(candidate.slotIndex)) continue;
-      if (owner && candidate.team === owner.team && candidate.slotIndex !== owner.slotIndex) continue;
+      // Chain arc only seeks exposed surface combatants (skip underground, concealed, or underwater units).
+      if (candidate.burrowed || candidate.stealthed || candidate.submerged) continue;
+      if (owner && candidate.team === owner.team) continue;
       if (candidate.slotIndex === seed.ownerSlotIndex) continue;
 
       const candidateCenter = candidate.getCenter();
@@ -54,7 +71,12 @@ export class EmpChainBehavior extends BaseBallisticBehavior {
         candidateCenter.x - primaryCenter.x,
         candidateCenter.y - primaryCenter.y,
       );
-      if (d < bestChainDist) {
+      if (
+        d < bestChainDist ||
+        (d === bestChainDist &&
+          bestChain !== null &&
+          candidate.slotIndex < bestChain.slotIndex)
+      ) {
         bestChainDist = d;
         bestChain = candidate;
       }
@@ -66,14 +88,14 @@ export class EmpChainBehavior extends BaseBallisticBehavior {
 
     const chainDmg = Math.round(55 * damageMultiplier);
     return {
-      extraDamageEvents: [
+      extraDamageIntents: [
         {
           targetSlotIndex: bestChain.slotIndex,
-          damage: chainDmg,
+          rawDamage: chainDmg,
           knockbackX: 0,
           knockbackY: -4,
           delayPenalty: 115,
-          killed: bestChain.hp - chainDmg <= 0,
+          cause: 'projectile',
         },
       ],
     };

@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { VirtualClock } from '../../src/engine/core/Clock.js';
 import type { DomainEvent } from '../../src/engine/core/DomainEvents.js';
 import { MatchEngine } from '../../src/engine/core/MatchEngine.js';
-import type { MatchSnapshotDTO, TurnResolution } from '../../src/engine/core/MatchViews.js';
+import type { MatchSnapshotDTO, TurnLaunchPayload, TurnResolution } from '../../src/engine/core/MatchViews.js';
 import { SIM_DT } from '../../src/engine/core/PhysicsConstants.js';
+import { TurnDirector } from '../../src/engine/core/TurnDirector.js';
 import type { RoomState } from '../../src/engine/protocol/RoomTypes.js';
+import { MapRegistry } from '../../src/engine/terrain/MapRegistry.js';
 import { OnlineSyncController } from '../../src/net/OnlineSyncController.js';
 import type { OnlineSyncState, PendingLocalAim } from '../../src/net/OnlineSyncController.js';
+import { tankRegistry } from '../../src/registry/TankRegistry.js';
+import { RoomSession } from '../../server/RoomSession.js';
 
 function createAuthoritativeEngine(seed = 4242): MatchEngine {
   return new MatchEngine({
@@ -329,5 +334,122 @@ describe('Phase 2 Integration: OnlineSyncController FSM & aimRevision Pre-Aim Re
     // Ensure helper resolveAuthoritativeTurn works cleanly as sanity check
     const resolved = resolveAuthoritativeTurn(serverEngine);
     expect(resolved.turnNumber).toBe(1);
+  });
+
+  it('Case D: supports RoomSession.handleMoveVertical and emits onTurnLaunched + single TraitActivated on crocodile BITE', () => {
+    const clock = new VirtualClock();
+    const sent: Array<{ type: string; [key: string]: unknown }> = [];
+    const session = new RoomSession({
+      seed: 9091,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      clock,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Eagle', kind: 'human', aiDifficulty: 'normal', tankId: 'eagle', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'Turtle', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+      broadcasts: {
+        broadcast: (msg) => sent.push(msg as { type: string; [key: string]: unknown }),
+        buildRoomState: () => makeBattleRoomState(session.getSnapshot()),
+      },
+    });
+    session.start();
+
+    const activeSlot = session.getReadView().activeSlotIndex!;
+    const activeTank = session.getReadView().combatants.find((c) => c.slotIndex === activeSlot)!;
+    // Only eagle can fly vertically; ensure active slot is eagle or test guard rejects non-eagle / invalid dir
+    if (activeTank.tankId === 'eagle') {
+      expect(session.handleTrait(activeSlot).ok).toBe(true);
+      const yBefore = session.getReadView().combatants.find((c) => c.slotIndex === activeSlot)!.y;
+      expect(session.handleMoveVertical(activeSlot, -1, 0.05)).toBe(true);
+      const yUp = session.getReadView().combatants.find((c) => c.slotIndex === activeSlot)!.y;
+      expect(yUp).toBeLessThan(yBefore);
+      expect(session.handleMoveVertical(activeSlot, 1, 0.05)).toBe(true);
+      const yDown = session.getReadView().combatants.find((c) => c.slotIndex === activeSlot)!.y;
+      expect(yDown).toBeGreaterThan(yUp);
+      // Validation guards
+      expect(session.handleMoveVertical(activeSlot, 0 as unknown as -1, 0.05)).toBe(false);
+      expect(session.handleMoveVertical(activeSlot, -1, 0)).toBe(false);
+      expect(session.handleMoveVertical(activeSlot === 0 ? 1 : 0, -1, 0.05)).toBe(false);
+    } else {
+      expect(session.handleMoveVertical(activeSlot, -1, 0.05)).toBe(false);
+    }
+    session.destroy();
+
+    // TurnDirector.executeTrait for crocodile BITE (consumesShot: true) calls onTurnLaunched with activeEffects and fires TraitActivated once
+    const flatReg = new MapRegistry();
+    flatReg.register({
+      definition: {
+        id: 'sky_citadel',
+        name: 'Flat Online Test',
+        subtitle: '',
+        width: 1200,
+        height: 800,
+        cellSize: 2,
+        skyTop: '#000',
+        skyBottom: '#111',
+        groundFillTop: '#222',
+        groundFillMid: '#333',
+        groundFillBottom: '#444',
+        crustColor: '#555',
+        crustHighlight: '#666',
+        charredColor: '#777',
+        waterColor: '#0284c7',
+        waterLevelY: 700,
+        bgAsset: '',
+      },
+      generate(cells, cols, rows, cs) {
+        for (let cy = 0; cy < rows; cy++) {
+          if (cy * cs >= 500) {
+            for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+          }
+        }
+      },
+    });
+    const base = new MatchEngine({
+      seed: 9092,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Croc', kind: 'human', aiDifficulty: 'normal', tankId: 'crocodile', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'Turtle', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+    });
+    const snap = base.toSnapshot();
+    const engine = MatchEngine.fromSnapshot(
+      {
+        ...snap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...snap.combatants[0]!, x: 500, y: 500, facing: 1, delay: 0 },
+          { ...snap.combatants[1]!, x: 545, y: 500, facing: -1, delay: 100 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+
+    const launches: TurnLaunchPayload[] = [];
+    const traits: Array<Extract<DomainEvent, { kind: 'TraitActivated' }>> = [];
+    const dir = new TurnDirector({
+      engine,
+      clock: new VirtualClock(),
+      callbacks: {
+        onTurnLaunched: (launch) => launches.push(launch),
+        onTraitExecuted: (ev) => traits.push(ev),
+      },
+    });
+    dir.start();
+
+    const biteRes = dir.executeTrait({ slotIndex: 0 });
+    expect(biteRes.ok).toBe(true);
+    expect(biteRes.consumesShot).toBe(true);
+    expect(traits).toHaveLength(1);
+    expect(launches).toHaveLength(1);
+    expect(launches[0]!.activeEffects).toHaveLength(1);
+    expect(launches[0]!.activeEffects![0]!.kind).toBe('crocodile_grab');
+
+    dir.stop();
   });
 });

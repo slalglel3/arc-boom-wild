@@ -7,6 +7,17 @@ import type {
   WeaponBehaviorId,
 } from '../WeaponBehavior.js';
 
+export function isTargetableByHoming(
+  candidate: CombatantTargetView,
+  ownerSlotIndex: number,
+  ownerTeam?: number,
+): boolean {
+  if (!candidate.alive || candidate.slotIndex === ownerSlotIndex) return false;
+  if (ownerTeam !== undefined && candidate.team === ownerTeam) return false;
+  if (candidate.stealthed || candidate.burrowed || candidate.submerged) return false;
+  return true;
+}
+
 export class HomingGuidanceBehavior extends BaseBallisticBehavior {
   public readonly id: WeaponBehaviorId = 'homing';
 
@@ -34,7 +45,7 @@ export class HomingGuidanceBehavior extends BaseBallisticBehavior {
     const lockedSlot = typeof state.lockedTargetSlot === 'number' ? state.lockedTargetSlot : null;
     if (lockedSlot !== null) {
       const candidate = ctx.targets.find((c) => c.slotIndex === lockedSlot);
-      if (candidate && candidate.alive) {
+      if (candidate && isTargetableByHoming(candidate, kin.seed.ownerSlotIndex, owner?.team)) {
         const center = candidate.getCenter();
         const dist = Math.hypot(center.x - kin.x, center.y - kin.y);
         const dot =
@@ -55,8 +66,7 @@ export class HomingGuidanceBehavior extends BaseBallisticBehavior {
     if (!activeTarget) {
       let bestDist = HOMING_ACQUIRE_RADIUS;
       for (const candidate of ctx.targets) {
-        if (!candidate.alive || candidate.slotIndex === kin.seed.ownerSlotIndex) continue;
-        if (owner && owner.team === candidate.team) continue;
+        if (!isTargetableByHoming(candidate, kin.seed.ownerSlotIndex, owner?.team)) continue;
         if (overshotSlots.has(candidate.slotIndex)) continue;
 
         const center = candidate.getCenter();

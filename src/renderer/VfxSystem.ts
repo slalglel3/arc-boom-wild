@@ -525,6 +525,48 @@ export class VfxSystem {
         return { traumaDelta: 0.12, hitstopMs: 0 };
       }
 
+      case 'HazardTicked': {
+        let anyHit = false;
+        for (const tick of ev.ticks) {
+          const target = view.combatants.find((c) => c.slotIndex === tick.slotIndex);
+          if (!target) {
+            continue;
+          }
+          anyHit = true;
+          this.hitFlashes.set(tick.slotIndex, nowMs + HIT_FLASH_DURATION_MS);
+          if (tick.killed) {
+            this.fireballs.push({
+              x: target.x,
+              y: target.y - 16,
+              radius: 14,
+              maxRadius: 72,
+              color: '#dc2626',
+              life: 0.55,
+              maxLife: 0.55,
+            });
+            this.floatingTexts.push({
+              x: target.x,
+              y: target.y - 72,
+              vy: -56,
+              text: '격파!',
+              color: '#dc2626',
+              life: 1.6,
+              maxLife: 1.6,
+            });
+          }
+          this.floatingTexts.push({
+            x: target.x,
+            y: target.y - 46,
+            vy: -42,
+            text: `HAZARD -${tick.damage}`,
+            color: '#ea580c',
+            life: 1.35,
+            maxLife: 1.35,
+          });
+        }
+        return { traumaDelta: anyHit ? 0.16 : 0, hitstopMs: 0 };
+      }
+
       case 'TraitActivated': {
         const actor = view.combatants.find((c) => c.slotIndex === ev.slotIndex);
         if (actor) {
@@ -604,7 +646,6 @@ export class VfxSystem {
       }
 
       case 'TankAimed':
-      case 'HazardTicked':
       case 'TurnStarted':
       case 'TurnResolved':
       case 'MatchEnded':

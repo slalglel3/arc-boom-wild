@@ -454,6 +454,7 @@ export class WorldRenderer {
       case 'CritTriggered':
       case 'CrocodileThrow':
       case 'StatusTicked':
+      case 'HazardTicked':
       case 'TraitActivated': {
         this.applyVfxReaction(ev, view, nowMs);
         return;
@@ -470,7 +471,6 @@ export class WorldRenderer {
       }
 
       case 'TankAimed':
-      case 'HazardTicked':
       case 'TurnResolved':
       case 'MatchEnded':
         return;

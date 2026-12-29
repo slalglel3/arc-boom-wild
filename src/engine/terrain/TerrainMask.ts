@@ -25,9 +25,45 @@ export interface TerrainSnapshotDTO {
 }
 
 /**
+ * Read-only query surface for terrain inspection, excluding mutating methods such as `carveCrater`.
+ */
+export interface ReadonlyTerrainView {
+  readonly mapId: MapId;
+  readonly seed: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cellSize: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly waterLevelY: number;
+  isSolidCell(cx: number, cy: number): boolean;
+  isSolidWorld(wx: number, wy: number): boolean;
+  isWaterWorld(wx: number, wy: number): boolean;
+  findSurfaceBelow(wx: number, startWorldY: number): number | null;
+  findTopSurface(wx: number): number | null;
+  computeSlopeDeg(wx: number, footY: number): number;
+  findGroundedY(
+    wx: number,
+    currentFootY: number,
+    maxStepUpPx?: number,
+    climbAngleDeg?: number,
+    dir?: -1 | 1,
+    stepRunPx?: number,
+  ): GroundProbe;
+  findWaterSpawnPosition(
+    preferredX?: number,
+    depthBelowWater?: number,
+  ): { x: number; y: number } | null;
+  getCraterCount(): number;
+  getCraters(): readonly Crater[];
+  getCellsView(): Readonly<Uint8Array>;
+  serialize(): TerrainSnapshotDTO;
+}
+
+/**
  * Destructible 2D cell-mask terrain with deterministic generation, crater carving, and slope probing.
  */
-export class TerrainMask {
+export class TerrainMask implements ReadonlyTerrainView {
   private readonly cells: Uint8Array;
   private readonly craterList: Crater[];
 
@@ -388,5 +424,86 @@ export class TerrainMask {
     }
 
     return chosen;
+  }
+
+  /**
+   * Finds a clear submerged spawn point inside a valid water basin, excluding map edge voids.
+   * Returns null when no suitable water pocket exists so callers can fall back to land spawn.
+   */
+  public findWaterSpawnPosition(
+    preferredX?: number,
+    depthBelowWater = 28,
+  ): { x: number; y: number } | null {
+    const edgeMargin = 90;
+    const minX = edgeMargin;
+    const maxX = this.width - edgeMargin;
+    if (minX > maxX || this.waterLevelY > this.height - 24) {
+      return null;
+    }
+
+    const targetDepth = Math.max(0, depthBelowWater);
+    const wy = Math.max(
+      this.waterLevelY,
+      Math.min(this.height - 24, this.waterLevelY + targetDepth),
+    );
+    if (wy > this.height - 16) {
+      return null;
+    }
+
+    const headY1 = Math.max(0, wy - 10);
+    const headY2 = Math.max(0, wy - 18);
+    const floorY = Math.min(this.height - 1, wy + 12);
+
+    const isClear = (wx: number): boolean => {
+      if (wx < minX || wx > maxX) {
+        return false;
+      }
+      if (this.isSolidWorld(wx, wy) || !this.isWaterWorld(wx, wy)) {
+        return false;
+      }
+      if (
+        this.isSolidWorld(wx, headY1) ||
+        this.isSolidWorld(wx, headY2) ||
+        this.isSolidWorld(wx, floorY)
+      ) {
+        return false;
+      }
+      for (const dx of [-18, -9, 9, 18]) {
+        const sx = wx + dx;
+        if (
+          sx < minX ||
+          sx > maxX ||
+          this.isSolidWorld(sx, wy) ||
+          !this.isWaterWorld(sx, wy) ||
+          this.isSolidWorld(sx, headY1)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const startX = Math.max(
+      minX,
+      Math.min(maxX, preferredX !== undefined ? preferredX : this.width / 2),
+    );
+    if (isClear(startX)) {
+      return { x: startX, y: wy };
+    }
+
+    const step = 12;
+    const maxOffset = Math.max(startX - minX, maxX - startX);
+    for (let offset = step; offset <= maxOffset; offset += step) {
+      const rightX = startX + offset;
+      if (rightX <= maxX && isClear(rightX)) {
+        return { x: rightX, y: wy };
+      }
+      const leftX = startX - offset;
+      if (leftX >= minX && isClear(leftX)) {
+        return { x: leftX, y: wy };
+      }
+    }
+
+    return null;
   }
 }

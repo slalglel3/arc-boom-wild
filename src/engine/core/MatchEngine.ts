@@ -9,7 +9,7 @@ import { Crater } from '../entities/Crater.js';
 import { HazardZone } from '../entities/HazardZone.js';
 import { Projectile } from '../entities/Projectile.js';
 import { Tank } from '../entities/Tank.js';
-import type { CombatantConfig, DamageApplied, ReadonlyTankView } from '../entities/Tank.js';
+import type { CombatantConfig, ReadonlyTankView, TankSyncPatch } from '../entities/Tank.js';
 import { WolfPup } from '../entities/WolfPup.js';
 import type { MapId } from '../terrain/MapGenerator.js';
 import { MapRegistry, mapRegistry } from '../terrain/MapRegistry.js';
@@ -18,16 +18,22 @@ import type {
   TraitActionResult,
   TraitContext,
 } from '../traits/AnimalTrait.js';
+import type { TraitEffect } from '../traits/TraitEffect.js';
 import type { IShotModifier } from '../weapons/ShotModifier.js';
 import type {
-  DamageOutcome,
   ImpactOutcome,
   ProjectileBehaviorContext,
   ProjectileSeed,
 } from '../weapons/WeaponBehavior.js';
 import { buildWeaponSeeds } from '../weapons/WeaponPipeline.js';
+import { cloneActiveWorldEffect, isTankLockedByEffect } from './ActiveWorldEffect.js';
+import type { ActiveWorldEffectDTO } from './ActiveWorldEffect.js';
+import type { DamageIntent, ImpactIntent } from './DamageIntent.js';
+import { applyDamagePipeline, finalizeImpactIntent } from './DamagePipeline.js';
+import type { DamageContext } from './DamagePipeline.js';
 import { TypedEventBus } from './DomainEvents.js';
 import type { DomainEvent, DomainEventListener } from './DomainEvents.js';
+import { settleAmbientProps } from './TerrainGrounding.js';
 import type {
   ExecuteTraitCommand,
   FireCommand,
@@ -40,6 +46,7 @@ import type {
   MatchPhase,
   MatchSnapshotDTO,
   ReadonlyMatchView,
+  ResolvingStateSnapshotDTO,
   TeamMode,
   TurnLaunchPayload,
   TurnResolution,
@@ -78,6 +85,14 @@ export interface RemoteTankMovePayload {
   readonly fuel?: number;
   readonly alive?: boolean;
   readonly deathReason?: 'hp' | 'bungee' | 'drown';
+  readonly vx?: number;
+  readonly vy?: number;
+  readonly airborne?: boolean;
+  readonly burrowed?: boolean;
+  readonly submerged?: boolean;
+  readonly stealthed?: boolean;
+  readonly defenseMode?: boolean;
+  readonly hp?: number;
 }
 
 interface ResolvingState {
@@ -86,32 +101,6 @@ interface ResolvingState {
   readonly isPass: boolean;
   readonly postImpactHoldSec: number;
   holdElapsedSec: number;
-}
-
-interface ActiveCrocodileGrab {
-  readonly attackerSlotIndex: number;
-  readonly victimSlotIndex: number;
-  readonly toX: number;
-  readonly toY: number;
-  readonly damage: number;
-  elapsedSec: number;
-  readonly thrashDurationSec: number;
-  thrown: boolean;
-  throwStartX: number;
-  throwStartY: number;
-  throwElapsedSec: number;
-  readonly throwDurationSec: number;
-}
-
-interface ActiveLeopardJump {
-  readonly slotIndex: number;
-  readonly startX: number;
-  readonly startY: number;
-  readonly toX: number;
-  readonly toY: number;
-  readonly arcHeight: number;
-  elapsedSec: number;
-  readonly durationSec: number;
 }
 
 /**
@@ -179,8 +168,7 @@ export class MatchEngine {
   private nextEventId = 1;
   private simAccumulatorSec = 0;
   private resolvingState: ResolvingState | null = null;
-  private activeGrab: ActiveCrocodileGrab | null = null;
-  private activeJump: ActiveLeopardJump | null = null;
+  private activeEffects: ActiveWorldEffectDTO[] = [];
 
   constructor(options: MatchEngineOptions, restoreSnapshot?: MatchSnapshotDTO) {
     this.tankReg = options.tankRegistry ?? tankRegistry;
@@ -197,7 +185,15 @@ export class MatchEngine {
       );
       this.hazards = restoreSnapshot.hazards.map((h) => HazardZone.fromDTO(h));
       this.summons = (restoreSnapshot.summons ?? []).map((p) => WolfPup.fromDTO(p));
-      this.nextPupSeq = this.summons.length + 1;
+      let maxExistingPupSeq = 0;
+      for (const pup of this.summons) {
+        const match = /_(\d+)$/.exec(pup.id);
+        if (match) {
+          maxExistingPupSeq = Math.max(maxExistingPupSeq, Number(match[1]));
+        }
+      }
+      this.nextPupSeq = Math.max(restoreSnapshot.nextPupSeq ?? 0, maxExistingPupSeq + 1);
+      this.activeEffects = (restoreSnapshot.activeEffects ?? []).map(cloneActiveWorldEffect);
       this.turnNumber = restoreSnapshot.turnNumber;
       this.wind = restoreSnapshot.wind;
       this.suddenDeath = restoreSnapshot.suddenDeath;
@@ -206,6 +202,55 @@ export class MatchEngine {
       this.turnTimeLeftSec = restoreSnapshot.turnTimeLeftSec;
       this.winnerTeam = restoreSnapshot.winnerTeam;
       this.winnerLabel = restoreSnapshot.winnerLabel;
+      if (restoreSnapshot.resolvingState) {
+        const rs = restoreSnapshot.resolvingState;
+        this.resolvingState = {
+          launch: {
+            ...rs.launch,
+            projectiles: rs.launch.projectiles.map((s) => ({ ...s })),
+            ...(rs.launch.activeEffects
+              ? { activeEffects: rs.launch.activeEffects.map(cloneActiveWorldEffect) }
+              : {}),
+          },
+          impacts: rs.impacts.map((imp) => ({
+            ...imp,
+            craters: imp.craters.map((c) => ({ ...c })),
+            damageEvents: imp.damageEvents.map((d) => ({ ...d })),
+            ...(imp.hazardCreated ? { hazardCreated: { ...imp.hazardCreated } } : {}),
+          })),
+          isPass: rs.isPass,
+          postImpactHoldSec: rs.postImpactHoldSec,
+          holdElapsedSec: rs.holdElapsedSec,
+        };
+      } else if (this.phase === 'resolving' && this.activeEffects.length > 0) {
+        const firstEff = this.activeEffects[0]!;
+        const actorSlot =
+          firstEff.kind === 'crocodile_grab' ? firstEff.attackerSlotIndex : firstEff.slotIndex;
+        const actor = this.findTank(actorSlot);
+        const power = actor?.lastPower ?? 50;
+        this.resolvingState = {
+          launch: {
+            turnNumber: this.turnNumber,
+            shooterSlotIndex: actorSlot,
+            shooterPreX: actor?.x ?? 0,
+            shooterPreY: actor?.y ?? 0,
+            shooterPreSlopeDeg: actor?.slopeDeg ?? 0,
+            weaponSlot: actor?.selectedWeapon ?? 1,
+            power,
+            angleDeg: actor?.aimAngleDeg ?? 40,
+            facing: actor?.facing ?? 1,
+            projectiles: [],
+            windUsed: this.wind,
+            suddenDeathActive: this.suddenDeath,
+            shooterLastPower: power,
+            activeEffects: this.activeEffects.map(cloneActiveWorldEffect),
+          },
+          impacts: [],
+          isPass: true,
+          postImpactHoldSec: PASS_HOLD_SEC,
+          holdElapsedSec: 0,
+        };
+      }
       return;
     }
 
@@ -222,32 +267,19 @@ export class MatchEngine {
     this.tanks = normalized.map((cfg, i) => {
       const mod = this.tankReg.get(cfg.tankId);
       const spawn = spawns[i]!;
-      if (cfg.tankId === 'shark') {
-        const waterY = Math.min(this.terrain.height - 24, this.terrain.waterLevelY + 28);
-        let waterX = spawn.x;
-        if (this.terrain.isSolidWorld(waterX, waterY)) {
-          for (let offset = 24; offset <= this.terrain.width; offset += 24) {
-            const rightX = Math.min(this.terrain.width - 36, spawn.x + offset);
-            if (!this.terrain.isSolidWorld(rightX, waterY)) {
-              waterX = rightX;
-              break;
-            }
-            const leftX = Math.max(36, spawn.x - offset);
-            if (!this.terrain.isSolidWorld(leftX, waterY)) {
-              waterX = leftX;
-              break;
-            }
-          }
+      if (mod.chassis.spawnDomain === 'water') {
+        const waterSpawn = this.terrain.findWaterSpawnPosition(spawn.x, 28);
+        if (waterSpawn) {
+          return new Tank(cfg, mod.chassis, {
+            x: waterSpawn.x,
+            y: waterSpawn.y,
+            facing: spawn.facing,
+            slopeDeg: 0,
+            initialDelay: mod.chassis.baseDelay + i * 12,
+            aimAngleDeg: 40,
+            submerged: true,
+          });
         }
-        return new Tank(cfg, mod.chassis, {
-          x: waterX,
-          y: waterY,
-          facing: spawn.facing,
-          slopeDeg: 0,
-          initialDelay: mod.chassis.baseDelay + i * 12,
-          aimAngleDeg: 40,
-          submerged: true,
-        });
       }
       const slopeDeg = this.terrain.computeSlopeDeg(spawn.x, spawn.y);
       return new Tank(cfg, mod.chassis, {
@@ -326,6 +358,10 @@ export class MatchEngine {
       .map((t) => t.toReadView());
   }
 
+  public getActiveEffects(): readonly ActiveWorldEffectDTO[] {
+    return this.activeEffects.map(cloneActiveWorldEffect);
+  }
+
   public getReadView(): ReadonlyMatchView {
     return {
       seed: this.seed,
@@ -363,8 +399,36 @@ export class MatchEngine {
       combatants: this.tanks.map((t) => t.toSnapshot()),
       hazards: this.hazards.map((h) => h.toDTO()),
       summons: this.summons.map((p) => p.toDTO()),
+      nextPupSeq: this.nextPupSeq,
+      activeEffects: this.activeEffects.map(cloneActiveWorldEffect),
+      resolvingState: this.serializeResolvingState(),
       winnerTeam: this.winnerTeam,
       winnerLabel: this.winnerLabel,
+    };
+  }
+
+  private serializeResolvingState(): ResolvingStateSnapshotDTO | null {
+    const rs = this.resolvingState;
+    if (!rs) {
+      return null;
+    }
+    return {
+      launch: {
+        ...rs.launch,
+        projectiles: rs.launch.projectiles.map((s) => ({ ...s })),
+        ...(rs.launch.activeEffects
+          ? { activeEffects: rs.launch.activeEffects.map(cloneActiveWorldEffect) }
+          : {}),
+      },
+      impacts: rs.impacts.map((imp) => ({
+        ...imp,
+        craters: imp.craters.map((c) => ({ ...c })),
+        damageEvents: imp.damageEvents.map((d) => ({ ...d })),
+        ...(imp.hazardCreated ? { hazardCreated: { ...imp.hazardCreated } } : {}),
+      })),
+      isPass: rs.isPass,
+      postImpactHoldSec: rs.postImpactHoldSec,
+      holdElapsedSec: rs.holdElapsedSec,
     };
   }
 
@@ -388,19 +452,25 @@ export class MatchEngine {
 
     if (tank.alive && !outcome.bungeeKilled) {
       const trait = this.tankReg.get(tank.tankId).trait;
-      trait.onMoveStep?.(tank, movedDx, this.createTraitContext(tank.slotIndex));
+      const effects =
+        trait.onMoveStep?.(tank.toReadView(), movedDx, this.createTraitContext(tank.slotIndex)) ??
+        [];
+      if (effects.length > 0) {
+        this.applyTraitEffects(effects, undefined, tank.slotIndex);
+      }
       this.checkWinnerInternal();
     }
 
     if (outcome.bungeeKilled) {
       const reason = tank.deathReason === 'drown' ? 'drown' : 'bungee';
+      const killerSlotIndex = this.creditDisplacementKill(tank);
       this.emitDomainEvent({
         id: this.nextEventId++,
         kind: 'TankFell',
         slotIndex: tank.slotIndex,
         x: tank.x,
         y: reason === 'drown' ? this.terrain.waterLevelY + 12 : this.terrain.height - 16,
-        killerSlotIndex: null,
+        killerSlotIndex,
         reason,
       });
       this.advanceTurnOnAmbientDeath();
@@ -426,7 +496,7 @@ export class MatchEngine {
   }
 
   public isAmbientIdle(): boolean {
-    if (this.activeGrab !== null || this.activeJump !== null) {
+    if (this.activeEffects.length > 0) {
       return false;
     }
     for (const tank of this.tanks) {
@@ -445,14 +515,8 @@ export class MatchEngine {
     const dt = Math.min(0.05, Math.max(0, dtSec));
     let stateChanged = false;
 
-    if (this.activeJump) {
-      if (this.stepActiveJump(dt, events)) {
-        stateChanged = true;
-      }
-    }
-
-    if (this.activeGrab) {
-      if (this.stepActiveGrab(dt, events)) {
+    if (this.activeEffects.length > 0) {
+      if (this.stepActiveEffects(dt, events, null)) {
         stateChanged = true;
       }
     }
@@ -477,22 +541,31 @@ export class MatchEngine {
       return false;
     }
 
-    tank.forcePose(
-      payload.x,
-      payload.y,
-      payload.slopeDeg,
-      payload.facing,
-      tank.aimAngleDeg,
-      tank.selectedWeapon,
-      tank.lastPower,
-    );
+    const patch: TankSyncPatch = {
+      x: payload.x,
+      y: payload.y,
+      facing: payload.facing,
+      slopeDeg: payload.slopeDeg,
+      ...(payload.fuel !== undefined ? { fuelRemaining: payload.fuel } : {}),
+      ...(payload.vx !== undefined ? { vx: payload.vx } : {}),
+      ...(payload.vy !== undefined ? { vy: payload.vy } : {}),
+      ...(payload.airborne !== undefined ? { airborne: payload.airborne } : {}),
+      ...(payload.burrowed !== undefined ? { burrowed: payload.burrowed } : {}),
+      ...(payload.submerged !== undefined ? { submerged: payload.submerged } : {}),
+      ...(payload.stealthed !== undefined ? { stealthed: payload.stealthed } : {}),
+      ...(payload.defenseMode !== undefined ? { defenseMode: payload.defenseMode } : {}),
+      ...(payload.hp !== undefined ? { hp: payload.hp } : {}),
+    };
+    tank.applySyncPatch(patch);
 
+    let fellReason: 'bungee' | 'drown' | null = null;
     if (payload.alive === false && tank.alive) {
       if (payload.deathReason === 'bungee' || payload.deathReason === 'drown') {
         const res = tank.settleImmediately(this.terrain);
         if (!res.bungeeKilled && tank.alive) {
-          tank.applyDamage(tank.hp);
+          tank.applySyncPatch({ hp: 0, alive: false, deathReason: payload.deathReason });
         }
+        fellReason = payload.deathReason;
       } else {
         tank.applyDamage(tank.hp);
       }
@@ -500,16 +573,24 @@ export class MatchEngine {
 
     this.emitTankMovedEvent(tank, undefined, payload.fuel ?? tank.fuel);
 
-    if (!tank.alive && (tank.deathReason === 'bungee' || tank.deathReason === 'drown')) {
-      const reason = tank.deathReason;
+    const effectiveFallReason =
+      fellReason ??
+      (!tank.alive && (tank.deathReason === 'bungee' || tank.deathReason === 'drown')
+        ? tank.deathReason
+        : null);
+    if (effectiveFallReason !== null) {
+      const killerSlotIndex = this.creditDisplacementKill(tank);
       this.emitDomainEvent({
         id: this.nextEventId++,
         kind: 'TankFell',
         slotIndex: tank.slotIndex,
         x: tank.x,
-        y: reason === 'drown' ? this.terrain.waterLevelY + 12 : this.terrain.height - 16,
-        killerSlotIndex: null,
-        reason,
+        y:
+          effectiveFallReason === 'drown'
+            ? this.terrain.waterLevelY + 12
+            : this.terrain.height - 16,
+        killerSlotIndex,
+        reason: effectiveFallReason,
       });
       this.advanceTurnOnAmbientDeath();
     }
@@ -559,7 +640,9 @@ export class MatchEngine {
     this.turnTimeLeftSec = Math.max(0, sec);
   }
 
-  public executeTrait(cmd: ExecuteTraitCommand): TraitActionResult {
+  public executeTrait(
+    cmd: ExecuteTraitCommand,
+  ): TraitActionResult & { readonly launch?: TurnLaunchPayload } {
     if (this.phase !== 'aiming' || this.activeSlotIndex !== cmd.slotIndex) {
       return { ok: false, consumesShot: false, label: '', reason: 'not_active_turn' };
     }
@@ -578,21 +661,22 @@ export class MatchEngine {
       };
     }
 
-    const result = trait.executeActive(tank, this.createTraitContext(tank.slotIndex));
+    const result = trait.executeActive(tank.toReadView(), this.createTraitContext(tank.slotIndex));
+    const actionResult: TraitActionResult = {
+      ok: result.ok,
+      consumesShot: result.consumesShot,
+      label: result.label,
+      ...(result.reason !== undefined ? { reason: result.reason } : {}),
+    };
     if (!result.ok) {
-      return result;
+      return actionResult;
     }
 
-    this.emitDomainEvent({
-      id: this.nextEventId++,
-      kind: 'TraitActivated',
-      slotIndex: tank.slotIndex,
-      traitId: tank.tankId,
-      label: result.label,
-    });
+    // TraitActivated is emitted strictly once by applyTraitEffects from case 'activate'.
+    this.applyTraitEffects(result.effects, undefined, tank.slotIndex);
 
     if (this.checkWinnerInternal()) {
-      return result;
+      return actionResult;
     }
 
     if (result.consumesShot && this.phase === 'aiming') {
@@ -612,11 +696,13 @@ export class MatchEngine {
         windUsed: this.wind,
         suddenDeathActive: this.suddenDeath,
         shooterLastPower: power,
+        activeEffects: this.activeEffects.map(cloneActiveWorldEffect),
       };
       this.initResolvingFromLaunch(launch, true);
+      return { ...actionResult, launch };
     }
 
-    return result;
+    return actionResult;
   }
 
   /**
@@ -643,9 +729,12 @@ export class MatchEngine {
 
     const tankModule = this.tankReg.get(shooter.tankId);
     const fireMod = tankModule.trait.onBeforeFire?.(
-      shooter,
+      shooter.toReadView(),
       this.createTraitContext(shooter.slotIndex),
     );
+    if (fireMod?.effects && fireMod.effects.length > 0) {
+      this.applyTraitEffects(fireMod.effects, undefined, shooter.slotIndex);
+    }
     const modifiers: IShotModifier[] = cmd.modifiers ? [...cmd.modifiers] : [];
     if (fireMod && fireMod.damageScale !== 1) {
       const scale = fireMod.damageScale;
@@ -672,6 +761,9 @@ export class MatchEngine {
         shooterX: shooter.x,
         shooterY: shooter.y,
         shooterSlopeDeg: shooter.slopeDeg,
+        ...(tankModule.chassis.maxLocalAimDeg !== undefined
+          ? { maxLocalAimDeg: tankModule.chassis.maxLocalAimDeg }
+          : {}),
         weapon: weaponSpec,
         power: clampedPower,
         angleDeg: shooter.aimAngleDeg,
@@ -754,11 +846,14 @@ export class MatchEngine {
     }
     this.wind = launch.windUsed;
     this.suddenDeath = launch.suddenDeathActive;
+    this.activeEffects = launch.activeEffects
+      ? launch.activeEffects.map(cloneActiveWorldEffect)
+      : [];
     this.phase = 'resolving';
 
     const isPass = launch.projectiles.length === 0;
     this.initResolvingFromLaunch(launch, isPass);
-    if (isPass) {
+    if (isPass && this.activeEffects.length === 0) {
       this.emitDomainEvent({
         id: this.nextEventId++,
         kind: 'TurnPassed',
@@ -796,7 +891,7 @@ export class MatchEngine {
       };
 
       const launchedByWave = new Map<number, ProjectileSeed[]>();
-      const tickImpacts: Array<{ seed: ProjectileSeed; impact: ImpactOutcome }> = [];
+      const tickImpacts: Array<{ seed: ProjectileSeed; intent: ImpactIntent }> = [];
 
       for (const proj of this.activeProjectiles) {
         if (proj.isImpacted()) {
@@ -829,7 +924,7 @@ export class MatchEngine {
         }
 
         if (stepRes.impactedNow && stepRes.impact) {
-          tickImpacts.push({ seed, impact: stepRes.impact });
+          tickImpacts.push({ seed, intent: stepRes.impact });
         }
       }
 
@@ -857,14 +952,14 @@ export class MatchEngine {
       }
 
       for (const entry of tickImpacts) {
-        this.applyImpact(entry.seed.ownerSlotIndex, entry.impact);
-        rs.impacts.push(entry.impact);
+        const finalized = this.applyImpact(entry.seed.ownerSlotIndex, entry.intent, events);
+        rs.impacts.push(finalized);
         this.emitDomainEvent(
           {
             id: this.nextEventId++,
             kind: 'ProjectileImpacted',
             seed: entry.seed,
-            impact: entry.impact,
+            impact: finalized,
           },
           events,
         );
@@ -872,9 +967,9 @@ export class MatchEngine {
       }
 
       let anyFalling = false;
-      if (this.activeGrab) {
+      if (this.activeEffects.length > 0) {
         anyFalling = true;
-        if (this.stepActiveGrab(SIM_DT, events)) {
+        if (this.stepActiveEffects(SIM_DT, events, rs.launch.shooterSlotIndex)) {
           stateChanged = true;
         }
       }
@@ -887,7 +982,7 @@ export class MatchEngine {
       }
 
       const allImpacted = this.activeProjectiles.every((p) => p.isImpacted());
-      if (allImpacted && !anyFalling && !this.activeGrab) {
+      if (allImpacted && !anyFalling && this.activeEffects.length === 0) {
         rs.holdElapsedSec += SIM_DT;
         if (rs.holdElapsedSec >= rs.postImpactHoldSec) {
           finalResolution = this.finishResolvingTurn(events);
@@ -1007,8 +1102,12 @@ export class MatchEngine {
     return resolution;
   }
 
-  private applyImpact(ownerSlotIndex: number, impact: ImpactOutcome): void {
-    for (const craterDto of impact.craters) {
+  private applyImpact(
+    ownerSlotIndex: number,
+    intent: ImpactIntent,
+    stepEvents?: DomainEvent[],
+  ): ImpactOutcome {
+    for (const craterDto of intent.craters) {
       this.terrain.carveCrater(Crater.fromDTO(craterDto));
     }
 
@@ -1016,33 +1115,16 @@ export class MatchEngine {
       if (tank.alive && tank.burrowed && !this.terrain.isSolidWorld(tank.x, tank.y - 12)) {
         tank.setBurrowed(false);
         tank.resetBurrowTurns();
+        this.emitTankMovedEvent(tank, stepEvents);
       }
     }
 
-    const shooter = this.findTank(ownerSlotIndex);
-    const shooterTrait = shooter ? this.tankReg.get(shooter.tankId).trait : null;
-    const ctx = this.createTraitContext(ownerSlotIndex);
-
-    for (const dmg of impact.damageEvents) {
-      const target = this.findTank(dmg.targetSlotIndex);
-      if (!target || !target.alive) {
-        continue;
-      }
-
-      const targetTrait = this.tankReg.get(target.tankId).trait;
-      const incoming = targetTrait.onIncomingDamage?.(target, dmg.damage, ctx);
-      const effectiveRawDamage = incoming ? incoming.damage : dmg.damage;
-      if (incoming?.dropFromAir && target.airborne) {
-        target.setAirborne(false);
-      }
-
-      const applied = target.applyDamage(effectiveRawDamage, dmg.delayPenalty);
-      this.recordHostileHit(shooter, target, applied);
-      if (shooter && shooterTrait && applied.actualDamage > 0 && shooter.slotIndex !== target.slotIndex) {
-        shooterTrait.onDamageDealt?.(shooter, target, applied.actualDamage, ctx);
-      }
-
-      target.applyKnockback(this.terrain, dmg.knockbackX, dmg.knockbackY);
+    const pipelineRes = applyDamagePipeline(
+      intent.damageIntents,
+      this.createDamageContext(ownerSlotIndex, stepEvents),
+    );
+    if (pipelineRes.effects.length > 0) {
+      this.applyTraitEffects(pipelineRes.effects, stepEvents, ownerSlotIndex);
     }
 
     for (const tank of this.tanks) {
@@ -1051,17 +1133,22 @@ export class MatchEngine {
       }
     }
 
-    if (impact.hazardCreated) {
-      this.hazards.push(HazardZone.fromDTO(impact.hazardCreated));
+    if (intent.hazardCreated) {
+      this.hazards.push(HazardZone.fromDTO(intent.hazardCreated));
     }
+
+    const settled = settleAmbientProps(this.terrain, this.hazards, this.summons);
+    this.hazards = settled.hazards.active;
+    this.summons = settled.pups.active;
+
+    return finalizeImpactIntent(intent, pipelineRes.outcomes);
   }
 
   private tickHazards(stepEvents?: DomainEvent[]): void {
-    const ticks: Array<{ readonly slotIndex: number; readonly damage: number; readonly killed: boolean }> =
-      [];
+    const intentsByOwner = new Map<number, DamageIntent[]>();
 
     for (const tank of this.tanks) {
-      if (!tank.alive) {
+      if (!tank.alive || tank.burrowed || tank.submerged || tank.airborne) {
         continue;
       }
       const center = tank.getCenter();
@@ -1077,16 +1164,40 @@ export class MatchEngine {
         continue;
       }
 
-      const applied = tank.applyDamage(strongest.damagePerTurn);
-      const owner = this.findTank(strongest.ownerSlotIndex);
-      this.recordHostileHit(owner, tank, applied);
-
-      ticks.push({
-        slotIndex: tank.slotIndex,
-        damage: applied.actualDamage,
-        killed: applied.killed,
+      let group = intentsByOwner.get(strongest.ownerSlotIndex);
+      if (!group) {
+        group = [];
+        intentsByOwner.set(strongest.ownerSlotIndex, group);
+      }
+      group.push({
+        targetSlotIndex: tank.slotIndex,
+        rawDamage: strongest.damagePerTurn,
+        knockbackX: 0,
+        knockbackY: 0,
+        cause: 'hazard',
+        bypassAirDrop: true,
+        triggerOnDamageDealt: false,
       });
     }
+
+    const ticks: Array<{ readonly slotIndex: number; readonly damage: number; readonly killed: boolean }> =
+      [];
+    const ownerSlots = Array.from(intentsByOwner.keys()).sort((a, b) => a - b);
+    for (const ownerSlot of ownerSlots) {
+      const intents = intentsByOwner.get(ownerSlot)!;
+      const res = applyDamagePipeline(intents, this.createDamageContext(ownerSlot, stepEvents));
+      if (res.effects.length > 0) {
+        this.applyTraitEffects(res.effects, stepEvents, ownerSlot);
+      }
+      for (const outcome of res.outcomes) {
+        ticks.push({
+          slotIndex: outcome.targetSlotIndex,
+          damage: outcome.damage,
+          killed: outcome.killed,
+        });
+      }
+    }
+    ticks.sort((a, b) => a.slotIndex - b.slotIndex);
 
     this.hazards = this.hazards.filter((h) => h.decrementTurn());
 
@@ -1110,80 +1221,296 @@ export class MatchEngine {
     this.selectNextActiveCombatant(stepEvents);
   }
 
-  private createTraitContext(sourceSlotIndex: number, stepEvents?: DomainEvent[]): TraitContext {
+  private createDamageContext(
+    sourceSlotIndex: number | null,
+    stepEvents?: DomainEvent[],
+  ): DamageContext {
+    return {
+      sourceSlotIndex,
+      terrain: this.terrain,
+      findTank: (slotIndex) => this.findTank(slotIndex),
+      getTrait: (tankId) => this.tankReg.get(tankId).trait,
+      traitCtx: this.createTraitContext(sourceSlotIndex ?? 0, stepEvents),
+    };
+  }
+
+  private createTraitContext(_sourceSlotIndex: number, _stepEvents?: DomainEvent[]): TraitContext {
     return {
       terrain: this.terrain,
-      allTanks: this.tanks,
+      allTanks: this.tanks.map((t) => t.toReadView()),
+      turnNumber: this.turnNumber,
       nextRandom: () => this.rng.next(),
-      spawnWolfPup: (owner) => this.spawnWolfPup(owner, stepEvents),
-      emitTremor: (centerX, radius, displacements) => {
-        this.emitDomainEvent(
-          {
-            id: this.nextEventId++,
-            kind: 'GroundTremor',
-            sourceSlotIndex,
-            centerX,
-            radius,
-            displacements,
-          },
-          stepEvents,
-        );
-      },
-      emitCrit: (slotIndex) => {
-        this.emitDomainEvent(
-          {
-            id: this.nextEventId++,
-            kind: 'CritTriggered',
-            slotIndex,
-          },
-          stepEvents,
-        );
-      },
-      startCrocodileGrab: (attacker, victim, toX, toY, damage) => {
-        this.activeGrab = {
-          attackerSlotIndex: attacker.slotIndex,
-          victimSlotIndex: victim.slotIndex,
-          toX,
-          toY,
-          damage,
-          elapsedSec: 0,
-          thrashDurationSec: 0.72,
-          thrown: false,
-          throwStartX: victim.x,
-          throwStartY: victim.y,
-          throwElapsedSec: 0,
-          throwDurationSec: 0.55,
-        };
-      },
-      startLeopardJump: (tank, toX, toY, arcHeight) => {
-        this.activeJump = {
-          slotIndex: tank.slotIndex,
-          startX: tank.x,
-          startY: tank.y,
-          toX,
-          toY,
-          arcHeight,
-          elapsedSec: 0,
-          durationSec: 0.42,
-        };
-        this.emitTankMovedEvent(tank, stepEvents);
-      },
-      emitTankMoved: (tank) => {
-        this.emitTankMovedEvent(tank, stepEvents);
-      },
-      emitTraitActivated: (slotIndex, traitId, label) => {
-        this.emitDomainEvent(
-          {
-            id: this.nextEventId++,
-            kind: 'TraitActivated',
-            slotIndex,
-            traitId,
-            label,
-          },
-          stepEvents,
-        );
-      },
     };
+  }
+
+  private applyTraitEffects(
+    effects: readonly TraitEffect[],
+    stepEvents?: DomainEvent[],
+    sourceSlotIndex: number | null = this.activeSlotIndex,
+  ): void {
+    let needsAmbientDeathAdvance = false;
+
+    for (const eff of effects) {
+      switch (eff.kind) {
+        case 'activate': {
+          this.emitDomainEvent(
+            {
+              id: this.nextEventId++,
+              kind: 'TraitActivated',
+              slotIndex: eff.slotIndex,
+              traitId: eff.traitId,
+              label: eff.label,
+            },
+            stepEvents,
+          );
+          break;
+        }
+        case 'crit': {
+          this.emitDomainEvent(
+            {
+              id: this.nextEventId++,
+              kind: 'CritTriggered',
+              slotIndex: eff.slotIndex,
+            },
+            stepEvents,
+          );
+          break;
+        }
+        case 'move_tank': {
+          const tank = this.findTank(eff.slotIndex);
+          if (!tank) {
+            break;
+          }
+          tank.setPosition(eff.x, eff.y, this.terrain);
+          if (eff.refreshSlope) {
+            tank.refreshSlope(this.terrain);
+          }
+          if (eff.emitMove !== false) {
+            this.emitTankMovedEvent(tank, stepEvents);
+          }
+          break;
+        }
+        case 'displace_tank': {
+          const tank = this.findTank(eff.slotIndex);
+          if (!tank || !tank.alive || eff.dx === 0) {
+            break;
+          }
+          const dir: 1 | -1 = eff.dx >= 0 ? 1 : -1;
+          const totalDist = Math.abs(eff.dx);
+          let targetX = tank.x;
+          let targetY = tank.y;
+          let fell = false;
+          const stepPx = 2;
+          const maxClimbDeg = eff.maxClimbDeg ?? tank.chassisSpec.climbAngleDeg;
+          const probeYOffset = 16;
+
+          for (let moved = 0; moved < totalDist; moved += stepPx) {
+            const step = Math.min(stepPx, totalDist - moved);
+            const nextX = Math.max(24, Math.min(this.terrain.width - 24, targetX + dir * step));
+            if (Math.abs(nextX - targetX) < 0.01) {
+              break;
+            }
+            if (this.terrain.isSolidWorld(nextX, Math.max(0, targetY - probeYOffset))) {
+              const climbPx = step * Math.tan((maxClimbDeg * Math.PI) / 180) + 4;
+              const probe = this.terrain.findGroundedY(
+                nextX,
+                targetY,
+                climbPx,
+                maxClimbDeg,
+                dir,
+                step,
+              );
+              if (!probe.grounded) {
+                break;
+              }
+              targetX = nextX;
+              targetY = probe.y;
+              continue;
+            }
+            const probe = this.terrain.findGroundedY(nextX, targetY, 10, maxClimbDeg, dir, step);
+            if (probe.grounded) {
+              targetX = nextX;
+              targetY = probe.y;
+            } else {
+              targetX = nextX;
+              fell = true;
+            }
+          }
+
+          if (Math.abs(targetX - tank.x) > 0.01 || Math.abs(targetY - tank.y) > 0.01) {
+            tank.markDisplacedBy(
+              eff.sourceSlotIndex === tank.slotIndex ? null : eff.sourceSlotIndex,
+            );
+            tank.setPosition(targetX, targetY);
+            if (!fell) {
+              tank.refreshSlope(this.terrain);
+            }
+            this.emitTankMovedEvent(tank, stepEvents);
+          }
+          break;
+        }
+        case 'settle_tank': {
+          const tank = this.findTank(eff.slotIndex);
+          if (!tank) {
+            break;
+          }
+          const settleRes = tank.settleImmediately(this.terrain);
+          this.emitTankMovedEvent(tank, stepEvents);
+          if (settleRes.bungeeKilled) {
+            const killerSlotIndex = this.creditDisplacementKill(tank);
+            const reason = tank.deathReason === 'drown' ? 'drown' : 'bungee';
+            this.emitDomainEvent(
+              {
+                id: this.nextEventId++,
+                kind: 'TankFell',
+                slotIndex: tank.slotIndex,
+                x: tank.x,
+                y: reason === 'drown' ? this.terrain.waterLevelY + 12 : this.terrain.height - 16,
+                killerSlotIndex,
+                reason,
+              },
+              stepEvents,
+            );
+            if (this.phase === 'aiming' && this.activeSlotIndex === tank.slotIndex) {
+              needsAmbientDeathAdvance = true;
+            }
+          }
+          break;
+        }
+        case 'set_flag': {
+          const tank = this.findTank(eff.slotIndex);
+          if (!tank) {
+            break;
+          }
+          switch (eff.flag) {
+            case 'defenseMode':
+              tank.setDefenseMode(eff.value);
+              break;
+            case 'stealthed':
+              tank.setStealthed(eff.value);
+              break;
+            case 'airborne':
+              tank.setAirborne(eff.value);
+              break;
+            case 'burrowed':
+              tank.setBurrowed(eff.value);
+              break;
+            case 'submerged':
+              tank.setSubmerged(eff.value);
+              break;
+          }
+          if (eff.emitMove) {
+            this.emitTankMovedEvent(tank, stepEvents);
+          }
+          break;
+        }
+        case 'consume_fuel': {
+          this.findTank(eff.slotIndex)?.consumeFuel(eff.amount);
+          break;
+        }
+        case 'increment_burrow_turns': {
+          this.findTank(eff.slotIndex)?.incrementBurrowTurns();
+          break;
+        }
+        case 'reset_burrow_turns': {
+          this.findTank(eff.slotIndex)?.resetBurrowTurns();
+          break;
+        }
+        case 'add_wolf_gauge': {
+          this.findTank(eff.slotIndex)?.addWolfGauge(eff.amount);
+          break;
+        }
+        case 'reset_wolf_gauge': {
+          this.findTank(eff.slotIndex)?.resetWolfGauge();
+          break;
+        }
+        case 'apply_damage': {
+          const res = applyDamagePipeline(
+            [eff.intent],
+            this.createDamageContext(sourceSlotIndex, stepEvents),
+          );
+          if (res.effects.length > 0) {
+            this.applyTraitEffects(res.effects, stepEvents, sourceSlotIndex);
+          }
+          break;
+        }
+        case 'status_tick': {
+          const tank = this.findTank(eff.slotIndex);
+          if (!tank || !tank.alive) {
+            break;
+          }
+          const res = applyDamagePipeline(
+            [
+              {
+                targetSlotIndex: eff.slotIndex,
+                rawDamage: eff.rawDamage,
+                knockbackX: 0,
+                knockbackY: 0,
+                cause: eff.status,
+                bypassAirDrop: true,
+                triggerOnDamageDealt: false,
+              },
+            ],
+            this.createDamageContext(null, stepEvents),
+          );
+          const outcome = res.outcomes[0];
+          if (outcome && (outcome.damage > 0 || outcome.killed)) {
+            this.emitDomainEvent(
+              {
+                id: this.nextEventId++,
+                kind: 'StatusTicked',
+                slotIndex: eff.slotIndex,
+                status: eff.status,
+                damage: outcome.damage,
+                killed: outcome.killed,
+              },
+              stepEvents,
+            );
+            if (eff.status === 'suffocation' && outcome.killed) {
+              tank.setBurrowed(false);
+              tank.resetBurrowTurns();
+            }
+          }
+          break;
+        }
+        case 'apply_bleed': {
+          const target = this.findTank(eff.targetSlotIndex);
+          if (target && target.alive) {
+            target.applyBleed(eff.turns, eff.damagePerTurn);
+          }
+          break;
+        }
+        case 'spawn_wolf_pup': {
+          const owner = this.findTank(eff.ownerSlotIndex);
+          if (owner && owner.alive) {
+            this.spawnWolfPup(owner, stepEvents);
+          }
+          break;
+        }
+        case 'tremor': {
+          this.emitDomainEvent(
+            {
+              id: this.nextEventId++,
+              kind: 'GroundTremor',
+              sourceSlotIndex: sourceSlotIndex ?? 0,
+              centerX: eff.centerX,
+              radius: eff.radius,
+              displacements: eff.displacements,
+            },
+            stepEvents,
+          );
+          break;
+        }
+        case 'start_world_effect': {
+          this.activeEffects.push(cloneActiveWorldEffect(eff.effect));
+          break;
+        }
+      }
+    }
+
+    if (needsAmbientDeathAdvance) {
+      this.advanceTurnOnAmbientDeath(stepEvents);
+    }
   }
 
   private spawnWolfPup(owner: Tank, stepEvents?: DomainEvent[]): void {
@@ -1222,6 +1549,7 @@ export class MatchEngine {
     const owner = this.findTank(ownerSlotIndex);
     const ownerX = owner ? owner.x : 0;
     const remaining: WolfPup[] = [];
+    let cratered = false;
 
     for (const pup of this.summons) {
       if (pup.getOwnerSlotIndex() !== ownerSlotIndex) {
@@ -1237,8 +1565,16 @@ export class MatchEngine {
         const pos = pup.getPosition();
         const crater = new Crater(pos.x, pos.y - 6, 26, 'circle');
         this.terrain.carveCrater(crater);
+        cratered = true;
 
-        const damageEvents: DamageOutcome[] = [];
+        for (const tank of this.tanks) {
+          if (tank.alive && tank.burrowed && !this.terrain.isSolidWorld(tank.x, tank.y - 12)) {
+            tank.setBurrowed(false);
+            tank.resetBurrowTurns();
+          }
+        }
+
+        const intents: DamageIntent[] = [];
         for (const tank of this.tanks) {
           if (!tank.alive || tank.burrowed) {
             continue;
@@ -1246,15 +1582,33 @@ export class MatchEngine {
           const c = tank.getCenter();
           const dist = Math.hypot(c.x - pos.x, c.y - (pos.y - 6));
           if (dist <= 26 + tank.bodyRadius + 8 || (hitEnemy && tank.slotIndex === hitEnemy.slotIndex)) {
-            const applied = tank.applyDamage(75);
-            this.recordHostileHit(owner, tank, applied);
-            damageEvents.push({
+            intents.push({
               targetSlotIndex: tank.slotIndex,
-              damage: applied.actualDamage,
+              rawDamage: 75,
               knockbackX: 0,
               knockbackY: 0,
-              killed: applied.killed,
+              cause: 'wolf_pup',
             });
+          }
+        }
+
+        const pipelineRes = applyDamagePipeline(
+          intents,
+          this.createDamageContext(ownerSlotIndex, stepEvents),
+        );
+        for (const droppedSlot of pipelineRes.droppedAirborneSlots) {
+          const droppedTank = this.findTank(droppedSlot);
+          if (droppedTank) {
+            this.emitTankMovedEvent(droppedTank, stepEvents);
+          }
+        }
+        if (pipelineRes.effects.length > 0) {
+          this.applyTraitEffects(pipelineRes.effects, stepEvents, ownerSlotIndex);
+        }
+
+        for (const tank of this.tanks) {
+          if (tank.alive) {
+            tank.refreshSlope(this.terrain);
           }
         }
 
@@ -1266,7 +1620,7 @@ export class MatchEngine {
             x: pos.x,
             y: pos.y,
             crater: crater.toDTO(),
-            damageEvents,
+            damageEvents: pipelineRes.outcomes,
           },
           stepEvents,
         );
@@ -1276,6 +1630,11 @@ export class MatchEngine {
     }
 
     this.summons = remaining;
+    if (cratered) {
+      const settled = settleAmbientProps(this.terrain, this.hazards, this.summons);
+      this.hazards = settled.hazards.active;
+      this.summons = settled.pups.active;
+    }
   }
 
   private selectNextActiveCombatant(stepEvents?: DomainEvent[]): void {
@@ -1297,40 +1656,49 @@ export class MatchEngine {
       next.resetFuel();
       this.turnTimeLeftSec = DEFAULT_TURN_SECONDS;
 
-      const hpBeforeTrait = next.hp;
       const trait = this.tankReg.get(next.tankId).trait;
-      trait.onTurnStart?.(next, this.createTraitContext(next.slotIndex, stepEvents));
-
-      if (next.burrowed && next.hp < hpBeforeTrait) {
-        this.emitDomainEvent(
-          {
-            id: this.nextEventId++,
-            kind: 'StatusTicked',
-            slotIndex: next.slotIndex,
-            status: 'suffocation',
-            damage: hpBeforeTrait - next.hp,
-            killed: !next.alive,
-          },
-          stepEvents,
-        );
+      const startEffects =
+        trait.onTurnStart?.(next.toReadView(), this.createTraitContext(next.slotIndex, stepEvents)) ??
+        [];
+      if (startEffects.length > 0) {
+        this.applyTraitEffects(startEffects, stepEvents, next.slotIndex);
       }
 
       this.tickWolfPups(next.slotIndex, stepEvents);
 
       if (next.alive && next.bleedTurns > 0) {
-        const bleed = next.tickBleed();
-        if (bleed.damage > 0) {
-          this.emitDomainEvent(
-            {
-              id: this.nextEventId++,
-              kind: 'StatusTicked',
-              slotIndex: next.slotIndex,
-              status: 'bleed',
-              damage: bleed.damage,
-              killed: bleed.killed,
-            },
-            stepEvents,
+        const nextTurns = Math.max(0, next.bleedTurns - 1);
+        const rawBleedDmg = Math.max(0, next.bleedDamagePerTurn);
+        next.applyBleed(nextTurns, nextTurns === 0 ? 0 : rawBleedDmg);
+        if (rawBleedDmg > 0) {
+          const bleedRes = applyDamagePipeline(
+            [
+              {
+                targetSlotIndex: next.slotIndex,
+                rawDamage: rawBleedDmg,
+                knockbackX: 0,
+                knockbackY: 0,
+                cause: 'bleed',
+                bypassAirDrop: true,
+                triggerOnDamageDealt: false,
+              },
+            ],
+            this.createDamageContext(null, stepEvents),
           );
+          const outcome = bleedRes.outcomes[0];
+          if (outcome && outcome.damage > 0) {
+            this.emitDomainEvent(
+              {
+                id: this.nextEventId++,
+                kind: 'StatusTicked',
+                slotIndex: next.slotIndex,
+                status: 'bleed',
+                damage: outcome.damage,
+                killed: outcome.killed,
+              },
+              stepEvents,
+            );
+          }
         }
       }
 
@@ -1448,22 +1816,33 @@ export class MatchEngine {
         slopeDeg: tank.slopeDeg,
         alive: tank.alive,
         ...(tank.deathReason !== undefined ? { deathReason: tank.deathReason } : {}),
+        vx: tank.vx,
+        vy: tank.vy,
+        airborne: tank.airborne,
+        burrowed: tank.burrowed,
+        submerged: tank.submerged,
+        stealthed: tank.stealthed,
+        defenseMode: tank.defenseMode,
+        hp: tank.hp,
       },
       collector,
     );
   }
 
-  private recordHostileHit(
-    attacker: Tank | null,
+  private creditDisplacementKill(
     victim: Tank,
-    applied: DamageApplied,
-  ): void {
-    if (attacker && victim.team !== attacker.team) {
-      attacker.recordDamageDealt(applied.actualDamage);
-      if (applied.killed) {
-        attacker.recordKill();
+    candidateKiller: number | null = victim.lastDisplacedBySlotIndex,
+  ): number | null {
+    let killerSlotIndex: number | null = null;
+    if (candidateKiller !== null && candidateKiller !== victim.slotIndex) {
+      const killer = this.findTank(candidateKiller);
+      if (killer && killer.team !== victim.team) {
+        killer.recordKill();
+        killerSlotIndex = killer.slotIndex;
       }
     }
+    victim.clearLastDisplacedBy();
+    return killerSlotIndex;
   }
 
   private advanceTurnOnAmbientDeath(collector?: DomainEvent[]): void {
@@ -1486,102 +1865,147 @@ export class MatchEngine {
     this.eventBus.emit(event);
   }
 
-  private stepActiveJump(dtSec: number, events: DomainEvent[]): boolean {
-    const jump = this.activeJump;
-    if (!jump) {
-      return false;
-    }
-    const tank = this.findTank(jump.slotIndex);
-    if (!tank || !tank.alive) {
-      this.activeJump = null;
-      return false;
-    }
-    jump.elapsedSec += dtSec;
-    const t = Math.min(1, jump.elapsedSec / jump.durationSec);
-    const curX = Math.max(20, Math.min(this.terrain.width - 20, jump.startX + (jump.toX - jump.startX) * t));
-    const curY = Math.max(
-      0,
-      Math.min(
-        this.terrain.height + 30,
-        jump.startY + (jump.toY - jump.startY) * t - Math.sin(t * Math.PI) * jump.arcHeight,
-      ),
-    );
-    tank.setPosition(curX, curY);
-    if (t >= 1) {
-      tank.refreshSlope(this.terrain);
-      this.activeJump = null;
-    }
-    this.emitTankMovedEvent(tank, events);
-    return true;
-  }
-
-  private stepActiveGrab(dtSec: number, events: DomainEvent[]): boolean {
-    const grab = this.activeGrab;
-    if (!grab) {
-      return false;
-    }
-    const attacker = this.findTank(grab.attackerSlotIndex);
-    const victim = this.findTank(grab.victimSlotIndex);
-    if (!attacker || !victim || !attacker.alive || !victim.alive) {
-      this.activeGrab = null;
+  private stepActiveEffects(
+    dtSec: number,
+    events: DomainEvent[],
+    _shooterSlotIndex: number | null,
+  ): boolean {
+    if (this.activeEffects.length === 0) {
       return false;
     }
 
-    if (!grab.thrown) {
-      grab.elapsedSec += dtSec;
-      const shakeX = Math.sin(grab.elapsedSec * 38) * 16;
-      const shakeY = Math.cos(grab.elapsedSec * 30) * 8;
-      const jawX = Math.max(20, Math.min(this.terrain.width - 20, attacker.x + attacker.facing * 26 + shakeX));
-      const jawY = Math.max(0, Math.min(this.terrain.height + 30, attacker.y - 12 + shakeY));
-      victim.setPosition(jawX, jawY);
-      this.emitTankMovedEvent(victim, events);
+    let anyChanged = false;
+    const nextEffects: ActiveWorldEffectDTO[] = [];
 
-      if (grab.elapsedSec >= grab.thrashDurationSec) {
-        const applied = victim.applyDamage(grab.damage);
-        this.recordHostileHit(attacker, victim, applied);
-        this.emitDomainEvent(
-          {
-            id: this.nextEventId++,
-            kind: 'CrocodileThrow',
-            attackerSlotIndex: attacker.slotIndex,
-            victimSlotIndex: victim.slotIndex,
-            toX: grab.toX,
-            toY: grab.toY,
-            damage: applied.actualDamage,
-          },
-          events,
-        );
-        if (!victim.alive) {
-          this.activeGrab = null;
-          this.checkWinnerInternal(events);
-          return true;
+    for (const effect of this.activeEffects) {
+      if (effect.kind === 'leopard_jump') {
+        const tank = this.findTank(effect.slotIndex);
+        if (!tank || !tank.alive) {
+          continue;
         }
-        grab.thrown = true;
-        grab.throwStartX = victim.x;
-        grab.throwStartY = victim.y;
-        grab.throwElapsedSec = 0;
+        const elapsedSec = effect.elapsedSec + dtSec;
+        const t = Math.min(1, elapsedSec / effect.durationSec);
+        const curX = Math.max(
+          20,
+          Math.min(this.terrain.width - 20, effect.startX + (effect.toX - effect.startX) * t),
+        );
+        const curY = Math.max(
+          0,
+          Math.min(
+            this.terrain.height + 30,
+            effect.startY + (effect.toY - effect.startY) * t - Math.sin(t * Math.PI) * effect.arcHeight,
+          ),
+        );
+        tank.setPosition(curX, curY);
+        if (t >= 1) {
+          tank.refreshSlope(this.terrain);
+        } else {
+          nextEffects.push({ ...effect, elapsedSec });
+        }
+        this.emitTankMovedEvent(tank, events);
+        anyChanged = true;
+        continue;
       }
-      return true;
+
+      // crocodile_grab
+      const attacker = this.findTank(effect.attackerSlotIndex);
+      const victim = this.findTank(effect.victimSlotIndex);
+      if (!attacker || !victim || !attacker.alive || !victim.alive) {
+        continue;
+      }
+
+      if (!effect.thrown) {
+        const elapsedSec = effect.elapsedSec + dtSec;
+        const shakeX = Math.sin(elapsedSec * 38) * 16;
+        const shakeY = Math.cos(elapsedSec * 30) * 8;
+        const jawX = Math.max(
+          20,
+          Math.min(this.terrain.width - 20, attacker.x + attacker.facing * 26 + shakeX),
+        );
+        const jawY = Math.max(0, Math.min(this.terrain.height + 30, attacker.y - 12 + shakeY));
+        victim.setPosition(jawX, jawY);
+        this.emitTankMovedEvent(victim, events);
+        anyChanged = true;
+
+        if (elapsedSec >= effect.thrashDurationSec) {
+          const biteRes = applyDamagePipeline(
+            [
+              {
+                targetSlotIndex: victim.slotIndex,
+                rawDamage: effect.damage,
+                knockbackX: 0,
+                knockbackY: 0,
+                cause: 'crocodile_bite',
+                triggerOnDamageDealt: true,
+              },
+            ],
+            this.createDamageContext(attacker.slotIndex, events),
+          );
+          if (biteRes.effects.length > 0) {
+            this.applyTraitEffects(biteRes.effects, events, attacker.slotIndex);
+          }
+          const actualDamage = biteRes.outcomes[0]?.damage ?? 0;
+          victim.markDisplacedBy(attacker.slotIndex);
+          this.emitDomainEvent(
+            {
+              id: this.nextEventId++,
+              kind: 'CrocodileThrow',
+              attackerSlotIndex: attacker.slotIndex,
+              victimSlotIndex: victim.slotIndex,
+              toX: effect.toX,
+              toY: effect.toY,
+              damage: actualDamage,
+            },
+            events,
+          );
+          if (!victim.alive) {
+            this.checkWinnerInternal(events);
+            continue;
+          }
+          nextEffects.push({
+            ...effect,
+            elapsedSec,
+            thrown: true,
+            throwStartX: victim.x,
+            throwStartY: victim.y,
+            throwElapsedSec: 0,
+          });
+        } else {
+          nextEffects.push({ ...effect, elapsedSec });
+        }
+        continue;
+      }
+
+      const throwElapsedSec = effect.throwElapsedSec + dtSec;
+      const t = Math.min(1, throwElapsedSec / effect.throwDurationSec);
+      const arcHeight = 95;
+      const curX = Math.max(
+        20,
+        Math.min(
+          this.terrain.width - 20,
+          effect.throwStartX + (effect.toX - effect.throwStartX) * t,
+        ),
+      );
+      const curY = Math.max(
+        0,
+        Math.min(
+          this.terrain.height + 30,
+          effect.throwStartY +
+            (Math.max(40, effect.toY - 16) - effect.throwStartY) * t -
+            Math.sin(t * Math.PI) * arcHeight,
+        ),
+      );
+      victim.setPosition(curX, curY);
+      this.emitTankMovedEvent(victim, events);
+      anyChanged = true;
+
+      if (t < 1) {
+        nextEffects.push({ ...effect, throwElapsedSec });
+      }
     }
 
-    grab.throwElapsedSec += dtSec;
-    const t = Math.min(1, grab.throwElapsedSec / grab.throwDurationSec);
-    const arcHeight = 95;
-    const curX = Math.max(20, Math.min(this.terrain.width - 20, grab.throwStartX + (grab.toX - grab.throwStartX) * t));
-    const curY = Math.max(
-      0,
-      Math.min(
-        this.terrain.height + 30,
-        grab.throwStartY + (Math.max(40, grab.toY - 16) - grab.throwStartY) * t - Math.sin(t * Math.PI) * arcHeight,
-      ),
-    );
-    victim.setPosition(curX, curY);
-    this.emitTankMovedEvent(victim, events);
-
-    if (t >= 1) {
-      this.activeGrab = null;
-    }
-    return true;
+    this.activeEffects = nextEffects;
+    return anyChanged;
   }
 
   private stepGravityForAllTanks(
@@ -1595,10 +2019,7 @@ export class MatchEngine {
       if (!tank.alive) {
         continue;
       }
-      if (this.activeGrab && tank.slotIndex === this.activeGrab.victimSlotIndex) {
-        continue;
-      }
-      if (this.activeJump && tank.slotIndex === this.activeJump.slotIndex) {
+      if (isTankLockedByEffect(this.activeEffects, tank.slotIndex)) {
         continue;
       }
       const grav = tank.stepGravity(this.terrain, dtSec);
@@ -1610,30 +2031,46 @@ export class MatchEngine {
       if (grav.landed && !grav.bungeeKilled && (grav.fallDistancePx ?? 0) > 24) {
         const fallDmg = Math.round(grav.fallDistancePx! * 0.6);
         if (fallDmg > 0) {
-          const applied = tank.applyDamage(fallDmg);
-          this.emitDomainEvent(
-            {
-              id: this.nextEventId++,
-              kind: 'StatusTicked',
-              slotIndex: tank.slotIndex,
-              status: 'fall',
-              damage: applied.actualDamage,
-              killed: applied.killed,
-            },
-            events,
+          const fallRes = applyDamagePipeline(
+            [
+              {
+                targetSlotIndex: tank.slotIndex,
+                rawDamage: fallDmg,
+                knockbackX: 0,
+                knockbackY: 0,
+                cause: 'fall',
+                bypassAirDrop: true,
+                triggerOnDamageDealt: false,
+              },
+            ],
+            this.createDamageContext(null, events),
           );
-          anyChanged = true;
+          const outcome = fallRes.outcomes[0];
+          if (outcome) {
+            this.emitDomainEvent(
+              {
+                id: this.nextEventId++,
+                kind: 'StatusTicked',
+                slotIndex: tank.slotIndex,
+                status: 'fall',
+                damage: outcome.damage,
+                killed: outcome.killed,
+              },
+              events,
+            );
+            anyChanged = true;
+          }
         }
       }
       if (grav.bungeeKilled) {
-        let killerSlotIndex: number | null = null;
-        if (shooterSlotIndex !== null && shooterSlotIndex !== tank.slotIndex) {
-          const shooter = this.findTank(shooterSlotIndex);
-          if (shooter && shooter.team !== tank.team) {
-            shooter.recordKill();
-            killerSlotIndex = shooter.slotIndex;
-          }
-        }
+        const isTruePass =
+          this.resolvingState !== null &&
+          this.resolvingState.isPass &&
+          (this.resolvingState.launch.activeEffects?.length ?? 0) === 0;
+        const candidateKiller = isTruePass
+          ? tank.lastDisplacedBySlotIndex
+          : (shooterSlotIndex ?? tank.lastDisplacedBySlotIndex);
+        const killerSlotIndex = this.creditDisplacementKill(tank, candidateKiller);
         const reason = tank.deathReason === 'drown' ? 'drown' : 'bungee';
         this.emitDomainEvent(
           {

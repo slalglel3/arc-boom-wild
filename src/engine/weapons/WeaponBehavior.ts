@@ -1,9 +1,17 @@
-import { computeMuzzlePose } from '../core/AimGeometry.js';
+import { DEFAULT_MAX_LOCAL_AIM_DEG, computeMuzzlePose } from '../core/AimGeometry.js';
+import type {
+  DamageCause,
+  DamageIntent,
+  DamageOutcome,
+  ImpactIntent,
+} from '../core/DamageIntent.js';
 import type { Vec2 } from '../core/PhysicsConstants.js';
 import { MAX_LAUNCH_SPEED, MIN_LAUNCH_SPEED } from '../core/PhysicsConstants.js';
 import type { CraterDTO } from '../entities/Crater.js';
 import type { HazardZoneDTO } from '../entities/HazardZone.js';
-import type { TerrainMask } from '../terrain/TerrainMask.js';
+import type { ReadonlyTerrainView } from '../terrain/TerrainMask.js';
+
+export type { DamageCause, DamageIntent, DamageOutcome, ImpactIntent };
 
 export type TankId =
   | 'lion'
@@ -58,15 +66,9 @@ export interface ProjectileSeed {
   readonly launchedUnderwater?: boolean;
 }
 
-export interface DamageOutcome {
-  readonly targetSlotIndex: number;
-  readonly damage: number;
-  readonly knockbackX: number;
-  readonly knockbackY: number;
-  readonly delayPenalty?: number;
-  readonly killed: boolean;
-}
-
+/**
+ * Finalized post-pipeline impact outcome emitted in ProjectileImpacted and stored in TurnResolution.
+ */
 export interface ImpactOutcome {
   readonly projectileId: string;
   readonly x: number;
@@ -95,12 +97,14 @@ export interface CombatantTargetView {
   readonly bodyRadius: number;
   readonly burrowed?: boolean;
   readonly airborne?: boolean;
+  readonly stealthed?: boolean;
+  readonly submerged?: boolean;
   getCenter(): Readonly<Vec2>;
   isHitByPoint(px: number, py: number): boolean;
 }
 
 export interface ProjectileBehaviorContext {
-  readonly terrain: TerrainMask;
+  readonly terrain: ReadonlyTerrainView;
   readonly targets: readonly CombatantTargetView[];
   readonly wind: number;
   readonly suddenDeath: boolean;
@@ -134,6 +138,7 @@ export interface SeedBuildContext {
   readonly shooterX: number;
   readonly shooterY: number;
   readonly shooterSlopeDeg?: number;
+  readonly maxLocalAimDeg?: number;
   readonly weapon: WeaponSpec;
   readonly power: number;
   readonly angleDeg: number;
@@ -165,11 +170,11 @@ export interface WeaponBehavior {
     hitY: number,
     outOfBounds: boolean,
     ctx: ProjectileBehaviorContext,
-  ): ImpactOutcome;
+  ): ImpactIntent;
 }
 
 export interface PostImpactEffects {
-  readonly extraDamageEvents?: readonly DamageOutcome[];
+  readonly extraDamageIntents?: readonly DamageIntent[];
   readonly hazardCreated?: HazardZoneDTO;
 }
 
@@ -182,13 +187,15 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
 
   public buildSeeds(ctx: SeedBuildContext): ProjectileSeed[] {
     const clampedPower = Math.max(1, Math.min(100, ctx.power));
+    const maxLocalAimDeg = ctx.maxLocalAimDeg ?? DEFAULT_MAX_LOCAL_AIM_DEG;
+    const spreadCapDeg = Math.max(88, maxLocalAimDeg);
     const count = ctx.weapon.projectileCount;
     const centerIdx = (count - 1) / 2;
     const seeds: ProjectileSeed[] = [];
 
     for (let i = 0; i < count; i++) {
       const spreadOffset = (i - centerIdx) * ctx.weapon.spreadAngleDeg;
-      const effAngle = Math.max(3, Math.min(88, ctx.angleDeg + spreadOffset));
+      const effAngle = Math.max(3, Math.min(spreadCapDeg, ctx.angleDeg + spreadOffset));
       const muzzle = computeMuzzlePose(
         ctx.shooterX,
         ctx.shooterY,
@@ -198,6 +205,7 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
         ctx.barrelPivotOffset,
         ctx.barrelLength,
         6,
+        maxLocalAimDeg,
       );
       const speedMul = this.getSpeedMultiplierForIndex(ctx, i, count, centerIdx);
       const speed =
@@ -258,7 +266,7 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
     hitY: number,
     outOfBounds: boolean,
     ctx: ProjectileBehaviorContext,
-  ): ImpactOutcome {
+  ): ImpactIntent {
     if (outOfBounds) {
       return {
         projectileId: seed.id,
@@ -266,13 +274,13 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
         y: hitY,
         outOfBounds: true,
         craters: [],
-        damageEvents: [],
+        damageIntents: [],
       };
     }
 
     const craters = this.buildCraters(seed, hitX, hitY);
     const damageMultiplier = ctx.suddenDeath ? 1.5 : 1.0;
-    const damageEvents: DamageOutcome[] = [];
+    const damageIntents: DamageIntent[] = [];
 
     for (const target of ctx.targets) {
       if (!target.alive) continue;
@@ -298,18 +306,17 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
       const minRatio = this.getMinDamageRatio();
       const ratio =
         dist <= 12 ? 1.0 : Math.max(minRatio, 1 - (dist - 12) / Math.max(1, effRadius - 12));
-      const dmg = Math.max(12, Math.round(seed.damage * ratio * damageMultiplier));
+      const rawDamage = Math.max(12, Math.round(seed.damage * ratio * damageMultiplier));
       const knockback = this.computeKnockback(hitX, center.x, target.slotIndex, ratio);
       const delayPenalty = this.computeDelayPenalty(ratio);
-      const killed = target.hp - dmg <= 0;
 
-      damageEvents.push({
+      damageIntents.push({
         targetSlotIndex: target.slotIndex,
-        damage: dmg,
+        rawDamage,
         knockbackX: knockback.x,
         knockbackY: knockback.y,
         ...(delayPenalty !== undefined ? { delayPenalty } : {}),
-        killed,
+        cause: 'projectile',
       });
     }
 
@@ -318,11 +325,11 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
       hitX,
       hitY,
       damageMultiplier,
-      damageEvents,
+      damageIntents,
       ctx,
     );
-    if (post.extraDamageEvents && post.extraDamageEvents.length > 0) {
-      damageEvents.push(...post.extraDamageEvents);
+    if (post.extraDamageIntents && post.extraDamageIntents.length > 0) {
+      damageIntents.push(...post.extraDamageIntents);
     }
 
     return {
@@ -331,7 +338,7 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
       y: hitY,
       outOfBounds: false,
       craters,
-      damageEvents,
+      damageIntents,
       ...(post.hazardCreated ? { hazardCreated: post.hazardCreated } : {}),
     };
   }
@@ -401,7 +408,7 @@ export abstract class BaseBallisticBehavior implements WeaponBehavior {
     _hitX: number,
     _hitY: number,
     _damageMultiplier: number,
-    _primaryEvents: readonly DamageOutcome[],
+    _primaryIntents: readonly DamageIntent[],
     _ctx: ProjectileBehaviorContext,
   ): PostImpactEffects {
     return {};

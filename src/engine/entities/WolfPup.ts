@@ -1,5 +1,5 @@
 import type { Vec2 } from '../core/PhysicsConstants.js';
-import type { TerrainMask } from '../terrain/TerrainMask.js';
+import type { ReadonlyTerrainView } from '../terrain/TerrainMask.js';
 import type { CombatantTargetView } from '../weapons/WeaponBehavior.js';
 
 export interface WolfPupDTO {
@@ -47,6 +47,11 @@ export class WolfPup {
     return { x: this.x, y: this.y };
   }
 
+  public setPosition(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+  }
+
   public getFacing(): 1 | -1 {
     return this.facing;
   }
@@ -63,7 +68,7 @@ export class WolfPup {
     return this.team;
   }
 
-  public moveAwayFrom(ownerX: number, terrain: TerrainMask, stepPx = 18): boolean {
+  public moveAwayFrom(ownerX: number, terrain: ReadonlyTerrainView, stepPx = 18): boolean {
     const dir: 1 | -1 = this.x >= ownerX ? 1 : -1;
     this.facing = dir;
     const nextX = Math.max(24, Math.min(terrain.width - 24, this.x + dir * stepPx));

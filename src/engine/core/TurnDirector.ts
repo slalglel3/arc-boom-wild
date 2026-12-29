@@ -159,6 +159,10 @@ export class TurnDirector {
 
     if (res.consumesShot) {
       this.stopTurnDrivers();
+      const launch = (res as TraitActionResult & { readonly launch?: TurnLaunchPayload }).launch;
+      if (launch) {
+        this.callbacks?.onTurnLaunched?.(launch);
+      }
       this.callbacks?.onMatchStateChanged?.();
       if (this.running && this.engine.getPhase() === 'resolving') {
         this.startSimulationLoop();

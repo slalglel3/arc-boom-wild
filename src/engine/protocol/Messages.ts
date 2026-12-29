@@ -23,6 +23,7 @@ export type ClientMessage =
   | { type: 'start_match' }
   | { type: 'return_to_lobby' }
   | { type: 'battle_move'; dir: -1 | 1; dtSec: number }
+  | { type: 'battle_move_vertical'; dirY: -1 | 1; dtSec: number }
   | {
       type: 'battle_aim';
       facing?: 1 | -1;
@@ -58,6 +59,14 @@ export type ServerMessage =
       slopeDeg: number;
       alive: boolean;
       deathReason?: 'hp' | 'bungee' | 'drown';
+      vx?: number;
+      vy?: number;
+      airborne?: boolean;
+      burrowed?: boolean;
+      submerged?: boolean;
+      stealthed?: boolean;
+      defenseMode?: boolean;
+      hp?: number;
       winnerTeam: number | null;
       winnerLabel: string | null;
     }

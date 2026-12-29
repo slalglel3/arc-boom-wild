@@ -253,9 +253,9 @@ describe('Tank Entity', () => {
     expect(tank.x).toBe(175);
     expect(tank.vy).toBeLessThan(0);
 
-    // Knockback directly into solid wall at x=270 does NOT move x into rock
+    // Knockback sweep toward solid wall at x=260..280 stops just outside the wall instead of ignoring/tunneling
     tank.applyKnockback(terrain, 95, 0);
-    expect(tank.x).toBe(175);
+    expect(tank.x).toBe(259);
 
     // Step gravity until tank arcs up and lands back at y = 250
     let landed = false;
@@ -543,5 +543,148 @@ describe('Tank Entity', () => {
     const tiltedLaunchRad = Math.atan2(tiltedSeed.vy, tiltedSeed.vx);
     expect(tiltedLaunchRad).toBeCloseTo(Tank.computeAimRad(1, 40, tank0After.slopeDeg), 5);
     expect(tiltedLaunchRad).toBeGreaterThan(flatPose.rad + 0.15);
+  });
+
+  it('sweeps knockback along the path to prevent tunneling through thin walls', () => {
+    const terrain = createTerrain(400, 300, (cells, cols, rows, cellSize) => {
+      for (let cy = 0; cy < rows; cy++) {
+        const wy = cy * cellSize;
+        for (let cx = 0; cx < cols; cx++) {
+          const wx = cx * cellSize;
+          // Floor y >= 220 and thin 6px wall at x = 220..226
+          if (wy >= 220 || (wx >= 220 && wx <= 226 && wy >= 150 && wy < 220)) {
+            cells[cy * cols + cx] = 1;
+          }
+        }
+      }
+    });
+
+    const mod = tankRegistry.get('crocodile');
+    const tank = new Tank(makeConfig(0), mod.chassis, { x: 180, y: 220, facing: 1 });
+    tank.applyKnockback(terrain, 80, 0, 2);
+
+    expect(tank.x).toBeLessThan(220);
+    expect(tank.x).toBeGreaterThanOrEqual(218);
+    expect(tank.lastDisplacedBySlotIndex).toBe(2);
+  });
+
+  it('blocks burrowed mole movement off cliffs and into open water', () => {
+    const baseDef: MapDefinition = {
+      id: 'sky_citadel',
+      name: 'Burrow Bounds Test',
+      subtitle: '',
+      width: 500,
+      height: 360,
+      cellSize: 2,
+      skyTop: '#000',
+      skyBottom: '#111',
+      groundFillTop: '#222',
+      groundFillMid: '#333',
+      groundFillBottom: '#444',
+      crustColor: '#555',
+      crustHighlight: '#666',
+      charredColor: '#777',
+      waterColor: '#0284c7',
+      waterLevelY: 220,
+      bgAsset: '',
+    };
+    const terrain = TerrainMask.create(
+      {
+        definition: baseDef,
+        generate(cells, cols, rows, cellSize) {
+          for (let cy = 0; cy < rows; cy++) {
+            const wy = cy * cellSize;
+            for (let cx = 0; cx < cols; cx++) {
+              const wx = cx * cellSize;
+              // Solid ground only for x = 100..220, y >= 200 (right side is open air/water)
+              if (wx >= 100 && wx <= 220 && wy >= 200) {
+                cells[cy * cols + cx] = 1;
+              }
+            }
+          }
+        },
+      },
+      1,
+    );
+
+    const mod = tankRegistry.get('mole');
+    const mole = new Tank(makeConfig(0), mod.chassis, {
+      x: 218,
+      y: 230,
+      facing: 1,
+    });
+    mole.setBurrowed(true);
+
+    const moveIntoWater = mole.move(terrain, 1, 0.1);
+    expect(moveIntoWater.moved).toBe(false);
+    expect(mole.x).toBe(218);
+
+    const moveInsideGround = mole.move(terrain, -1, 0.1);
+    expect(moveInsideGround.moved).toBe(true);
+    expect(mole.x).toBeLessThan(218);
+  });
+
+  it('applySyncPatch preserves omitted vx/vy and updates state flags cleanly', () => {
+    const mod = tankRegistry.get('eagle');
+    const tank = new Tank(makeConfig(0), mod.chassis, { x: 100, y: 200, facing: 1 });
+    tank.applySyncPatch({ vx: 42, vy: -88, airborne: true, stealthed: true, defenseMode: true });
+    expect(tank.vx).toBe(42);
+    expect(tank.vy).toBe(-88);
+    expect(tank.airborne).toBe(true);
+    expect(tank.stealthed).toBe(true);
+    expect(tank.defenseMode).toBe(true);
+
+    // Omitting vx/vy must NOT zero them out
+    tank.applySyncPatch({ x: 120, y: 190, burrowed: true, submerged: false, hp: 500 });
+    expect(tank.x).toBe(120);
+    expect(tank.y).toBe(190);
+    expect(tank.vx).toBe(42);
+    expect(tank.vy).toBe(-88);
+    expect(tank.burrowed).toBe(true);
+    expect(tank.submerged).toBe(false);
+    expect(tank.hp).toBe(500);
+  });
+
+  it('tracks lastDisplacedBySlotIndex across snapshots, preserves on bungee kill, and clears on safe landing', () => {
+    const terrain = createTerrain(400, 300, (cells, cols, rows, cellSize) => {
+      for (let cy = 0; cy < rows; cy++) {
+        const wy = cy * cellSize;
+        for (let cx = 0; cx < cols; cx++) {
+          const wx = cx * cellSize;
+          if (wx >= 50 && wx <= 150 && wy >= 200) {
+            cells[cy * cols + cx] = 1;
+          }
+        }
+      }
+    });
+
+    const mod = tankRegistry.get('lion');
+    const victim = new Tank(makeConfig(1), mod.chassis, { x: 100, y: 200, facing: 1 });
+    victim.markDisplacedBy(3);
+    expect(victim.lastDisplacedBySlotIndex).toBe(3);
+
+    const restored = Tank.fromSnapshot(victim.toSnapshot(), mod.chassis);
+    expect(restored.lastDisplacedBySlotIndex).toBe(3);
+
+    // Safe landing clears attribution
+    restored.setPosition(100, 180);
+    for (let i = 0; i < 60; i++) {
+      if (restored.stepGravity(terrain, SIM_DT).landed) break;
+    }
+    expect(restored.alive).toBe(true);
+    expect(restored.lastDisplacedBySlotIndex).toBeNull();
+
+    // Bungee fall keeps attribution so engine can credit kill
+    const bungeeVictim = new Tank(makeConfig(2), mod.chassis, { x: 300, y: 200, facing: 1 });
+    bungeeVictim.markDisplacedBy(4);
+    let killed = false;
+    for (let i = 0; i < 240; i++) {
+      if (bungeeVictim.stepGravity(terrain, SIM_DT).bungeeKilled) {
+        killed = true;
+        break;
+      }
+    }
+    expect(killed).toBe(true);
+    expect(bungeeVictim.lastDisplacedBySlotIndex).toBe(4);
   });
 });

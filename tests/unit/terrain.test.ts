@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_CLIMB_FEATURE_HEIGHT } from '../../src/engine/core/PhysicsConstants.js';
+import { probeGroundBelow, settleAmbientProps } from '../../src/engine/core/TerrainGrounding.js';
 import type { SeededRng } from '../../src/engine/core/SeededRng.js';
 import { Crater } from '../../src/engine/entities/Crater.js';
+import { HazardZone } from '../../src/engine/entities/HazardZone.js';
+import { WolfPup } from '../../src/engine/entities/WolfPup.js';
 import type { IMapGenerator, MapDefinition, MapId } from '../../src/engine/terrain/MapGenerator.js';
 import { mapRegistry } from '../../src/engine/terrain/MapRegistry.js';
 import { TerrainMask } from '../../src/engine/terrain/TerrainMask.js';
@@ -220,5 +223,109 @@ describe('TerrainMask & MapGenerators', () => {
     // 4. Overhang blocking headroom rejects grounding
     const overhangProbe = terrain.findGroundedY(340, 200, 18, 55, 1, 4);
     expect(overhangProbe.grounded).toBe(false);
+  });
+
+  it('settleAmbientProps re-grounds hazards and pups after craters, removes water/void props, and avoids upward creep', () => {
+    const gen: IMapGenerator = {
+      definition: {
+        id: 'sky_citadel',
+        name: 'Grounding Test',
+        subtitle: '',
+        width: 600,
+        height: 400,
+        cellSize: 2,
+        skyTop: '#000',
+        skyBottom: '#111',
+        groundFillTop: '#222',
+        groundFillMid: '#333',
+        groundFillBottom: '#444',
+        crustColor: '#555',
+        crustHighlight: '#666',
+        charredColor: '#777',
+        waterColor: '#0284c7',
+        waterLevelY: 300,
+        bgAsset: '',
+      },
+      generate(cells, cols, rows, cellSize) {
+        for (let cy = 0; cy < rows; cy++) {
+          const wy = cy * cellSize;
+          for (let cx = 0; cx < cols; cx++) {
+            const wx = cx * cellSize;
+            // Upper shelf x=[100..220], y=[180..240] and lower floor x=[100..400], y=[260..400]
+            if ((wx >= 100 && wx <= 220 && wy >= 180 && wy < 240) || (wx >= 100 && wx <= 400 && wy >= 260)) {
+              cells[cy * cols + cx] = 1;
+            }
+          }
+        }
+      },
+    };
+
+    const terrain = TerrainMask.create(gen, 1);
+    terrain.carveCrater(new Crater(160, 210, 45, 'circle'));
+
+    const hzDrop = new HazardZone({
+      id: 'h1',
+      x: 160,
+      y: 180,
+      radius: 30,
+      damagePerTurn: 50,
+      turnsRemaining: 2,
+      ownerSlotIndex: 0,
+      color: '#22c55e',
+    });
+    const hzWater = new HazardZone({
+      id: 'h2',
+      x: 480,
+      y: 180,
+      radius: 30,
+      damagePerTurn: 50,
+      turnsRemaining: 2,
+      ownerSlotIndex: 0,
+      color: '#22c55e',
+    });
+    const hzAtWater = new HazardZone({
+      id: 'h3',
+      x: 300,
+      y: 300,
+      radius: 30,
+      damagePerTurn: 50,
+      turnsRemaining: 2,
+      ownerSlotIndex: 0,
+      color: '#22c55e',
+    });
+    const hzBuried = new HazardZone({
+      id: 'h4',
+      x: 300,
+      y: 280,
+      radius: 30,
+      damagePerTurn: 50,
+      turnsRemaining: 2,
+      ownerSlotIndex: 0,
+      color: '#22c55e',
+    });
+
+    const pupDrop = new WolfPup({ id: 'p1', ownerSlotIndex: 0, team: 0, x: 160, y: 180, facing: 1 });
+    const pupWater = new WolfPup({ id: 'p2', ownerSlotIndex: 0, team: 0, x: 480, y: 180, facing: 1 });
+
+    const settled = settleAmbientProps(terrain, [hzDrop, hzWater, hzAtWater, hzBuried], [pupDrop, pupWater]);
+    expect(settled.hazards.active.map((z) => ({ id: z.id, y: z.y }))).toEqual([
+      { id: 'h1', y: 260 },
+      { id: 'h4', y: 280 }, // must NOT creep upward inside solid rock
+    ]);
+    expect(settled.hazards.removedIds).toEqual(['h2', 'h3']);
+
+    expect(settled.pups.active.map((p) => ({ id: p.id, y: p.getPosition().y }))).toEqual([
+      { id: 'p1', y: 260 },
+    ]);
+    expect(settled.pups.fallenIds).toEqual(['p2']);
+
+    expect(probeGroundBelow(terrain, 160, 180)).toEqual({ kind: 'solid', y: 260 });
+    expect(probeGroundBelow(terrain, 480, 180)).toEqual({ kind: 'water', y: 312 });
+
+    const dryTerrain = TerrainMask.create(
+      { definition: { ...gen.definition, waterLevelY: 500 }, generate: () => {} },
+      1,
+    );
+    expect(probeGroundBelow(dryTerrain, 300, 100).kind).toBe('void');
   });
 });

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAX_LOCAL_AIM_DEG,
   MAX_CHASSIS_TILT_DEG,
   computeChassisTiltDeg,
   computeChassisTiltRad,
@@ -32,6 +33,8 @@ export interface TankChassisSpec {
   readonly barrelLength: number;
   readonly bodyRadius: number;
   readonly maxLocalAimDeg?: number;
+  readonly spawnDomain?: 'land' | 'water';
+  readonly canSurviveWater?: boolean;
 }
 
 export interface CombatantConfig {
@@ -124,6 +127,26 @@ export interface TankSnapshotDTO {
   readonly bleedTurns?: number;
   readonly bleedDamagePerTurn?: number;
   readonly wolfGauge?: number;
+  readonly lastDisplacedBySlotIndex?: number | null;
+}
+
+export interface TankSyncPatch {
+  readonly x?: number;
+  readonly y?: number;
+  readonly facing?: 1 | -1;
+  readonly aimAngleDeg?: number;
+  readonly slopeDeg?: number;
+  readonly fuelRemaining?: number;
+  readonly vx?: number;
+  readonly vy?: number;
+  readonly airborne?: boolean;
+  readonly burrowed?: boolean;
+  readonly submerged?: boolean;
+  readonly stealthed?: boolean;
+  readonly defenseMode?: boolean;
+  readonly hp?: number;
+  readonly alive?: boolean;
+  readonly deathReason?: 'hp' | 'bungee' | 'drown';
 }
 
 export interface TankMoveOutcome {
@@ -193,6 +216,7 @@ export class Tank implements CombatantTargetView {
   private _bleedTurns = 0;
   private _bleedDamagePerTurn = 0;
   private _wolfGauge = 0;
+  private _lastDisplacedBySlotIndex: number | null = null;
 
   constructor(
     config: CombatantConfig,
@@ -242,12 +266,22 @@ export class Tank implements CombatantTargetView {
     return computeChassisTiltRad(slopeDeg);
   }
 
-  public static computeAimRad(facing: 1 | -1, aimAngleDeg: number, slopeDeg = 0): number {
-    return computeWorldAimRad(facing, aimAngleDeg, slopeDeg);
+  public static computeAimRad(
+    facing: 1 | -1,
+    aimAngleDeg: number,
+    slopeDeg = 0,
+    maxLocalAimDeg = DEFAULT_MAX_LOCAL_AIM_DEG,
+  ): number {
+    return computeWorldAimRad(facing, aimAngleDeg, slopeDeg, maxLocalAimDeg);
   }
 
-  public static computeWorldAimDeg(facing: 1 | -1, aimAngleDeg: number, slopeDeg = 0): number {
-    return computeWorldAimDeg(facing, aimAngleDeg, slopeDeg);
+  public static computeWorldAimDeg(
+    facing: 1 | -1,
+    aimAngleDeg: number,
+    slopeDeg = 0,
+    maxLocalAimDeg = DEFAULT_MAX_LOCAL_AIM_DEG,
+  ): number {
+    return computeWorldAimDeg(facing, aimAngleDeg, slopeDeg, maxLocalAimDeg);
   }
 
   public static computeMuzzlePose(
@@ -259,6 +293,7 @@ export class Tank implements CombatantTargetView {
     barrelPivotOffset: Vec2,
     barrelLength: number,
     muzzleExtraPx = 4,
+    maxLocalAimDeg = DEFAULT_MAX_LOCAL_AIM_DEG,
   ): MuzzlePose {
     return computeMuzzlePose(
       x,
@@ -269,6 +304,7 @@ export class Tank implements CombatantTargetView {
       barrelPivotOffset,
       barrelLength,
       muzzleExtraPx,
+      maxLocalAimDeg,
     );
   }
 
@@ -384,6 +420,18 @@ export class Tank implements CombatantTargetView {
     return this._wolfGauge;
   }
 
+  public get lastDisplacedBySlotIndex(): number | null {
+    return this._lastDisplacedBySlotIndex;
+  }
+
+  public markDisplacedBy(slotIndex: number | null): void {
+    this._lastDisplacedBySlotIndex = slotIndex;
+  }
+
+  public clearLastDisplacedBy(): void {
+    this._lastDisplacedBySlotIndex = null;
+  }
+
   public addWolfGauge(amount: number): number {
     this._wolfGauge = Math.max(0, Math.min(100, this._wolfGauge + amount));
     return this._wolfGauge;
@@ -480,6 +528,7 @@ export class Tank implements CombatantTargetView {
       this.chassis.barrelPivotOffset,
       this.chassis.barrelLength,
       4,
+      this.getMaxLocalAimDeg(),
     );
   }
 
@@ -546,8 +595,15 @@ export class Tank implements CombatantTargetView {
     }
 
     if (this._burrowed) {
+      const clampedY = Math.min(terrain.height - 20, this._y);
+      const hasSolidSupport =
+        terrain.isSolidWorld(nextX, clampedY) ||
+        terrain.isSolidWorld(nextX, Math.max(0, clampedY - 12));
+      if (!hasSolidSupport || terrain.isWaterWorld(nextX, clampedY)) {
+        return { moved: false, settled: false, bungeeKilled: false };
+      }
       this._x = nextX;
-      this._y = Math.min(terrain.height - 20, this._y);
+      this._y = clampedY;
       this._slopeDeg = 0;
       this._fuel = Math.max(0, this._fuel - stepRunPx * 0.45);
       return { moved: true, settled: false, bungeeKilled: false };
@@ -666,16 +722,57 @@ export class Tank implements CombatantTargetView {
     return { actualDamage, killed, remainingHp: this._hp };
   }
 
-  public applyKnockback(terrain: TerrainMask, knockbackX: number, knockbackY: number): void {
+  public applyKnockback(
+    terrain: TerrainMask,
+    knockbackX: number,
+    knockbackY: number,
+    sourceSlotIndex?: number | null,
+  ): void {
     if (!this._alive) {
       return;
     }
-    const nx = Math.max(20, Math.min(terrain.width - 20, this._x + knockbackX));
-    if (!terrain.isSolidWorld(nx, this._y - 16)) {
-      this._x = nx;
+    if (
+      sourceSlotIndex !== undefined &&
+      sourceSlotIndex !== null &&
+      sourceSlotIndex !== this.slotIndex
+    ) {
+      this._lastDisplacedBySlotIndex = sourceSlotIndex;
+    }
+    const targetX = Math.max(20, Math.min(terrain.width - 20, this._x + knockbackX));
+    const deltaX = targetX - this._x;
+    const probeY = Math.max(0, this._y - 16);
+    if (Math.abs(deltaX) > 0) {
+      const stepPx = 2;
+      const dir = Math.sign(deltaX);
+      const totalDist = Math.abs(deltaX);
+      let safeX = this._x;
+      for (let dist = stepPx; dist < totalDist; dist += stepPx) {
+        const testX = this._x + dir * dist;
+        if (terrain.isSolidWorld(testX, probeY)) {
+          break;
+        }
+        safeX = testX;
+      }
+      if (
+        Math.abs(safeX - this._x) + stepPx >= totalDist &&
+        !terrain.isSolidWorld(targetX, probeY)
+      ) {
+        safeX = targetX;
+      }
+      this._x = safeX;
     }
     if (knockbackY < 0) {
-      this._vy = Math.min(this._vy, knockbackY * 14);
+      let ceilingBlocked = false;
+      for (let offsetY = 24; offsetY <= 34; offsetY += 2) {
+        if (terrain.isSolidWorld(this._x, Math.max(0, this._y - offsetY))) {
+          ceilingBlocked = true;
+          break;
+        }
+      }
+      if (!ceilingBlocked) {
+        this._flightStartY = this._flightStartY ?? this._y;
+        this._vy = Math.min(this._vy, knockbackY * 14);
+      }
     }
   }
 
@@ -705,7 +802,7 @@ export class Tank implements CombatantTargetView {
       this._slopeDeg *= Math.max(0, 1 - dtSec * 5);
 
       if (
-        this.tankId !== 'shark' &&
+        !this.chassis.canSurviveWater &&
         this._y >= terrain.waterLevelY + 12 &&
         terrain.isWaterWorld(this._x, this._y)
       ) {
@@ -742,6 +839,7 @@ export class Tank implements CombatantTargetView {
             ...(fallDistancePx !== undefined ? { fallDistancePx } : {}),
           };
         }
+        this._lastDisplacedBySlotIndex = null;
         this._slopeDeg = terrain.computeSlopeDeg(this._x, this._y);
         return {
           falling: false,
@@ -764,7 +862,7 @@ export class Tank implements CombatantTargetView {
     const surface = terrain.findSurfaceBelow(this._x, Math.max(0, this._y - 6));
     const waterLine = terrain.waterLevelY + 12;
     if (
-      this.tankId !== 'shark' &&
+      !this.chassis.canSurviveWater &&
       (surface === null || surface >= waterLine) &&
       terrain.isWaterWorld(this._x, waterLine)
     ) {
@@ -786,6 +884,7 @@ export class Tank implements CombatantTargetView {
 
     this._y = surface;
     this._vy = 0;
+    this._lastDisplacedBySlotIndex = null;
     this._slopeDeg = terrain.computeSlopeDeg(this._x, this._y);
     return { bungeeKilled: false };
   }
@@ -851,6 +950,60 @@ export class Tank implements CombatantTargetView {
     this._lastPower = lastPower;
   }
 
+  public applySyncPatch(patch: TankSyncPatch): void {
+    if (patch.x !== undefined) {
+      this._x = patch.x;
+    }
+    if (patch.y !== undefined) {
+      this._y = patch.y;
+    }
+    if (patch.facing !== undefined) {
+      this._facing = patch.facing;
+    }
+    if (patch.aimAngleDeg !== undefined) {
+      this._aimAngleDeg = Math.max(
+        5,
+        Math.min(this.getMaxLocalAimDeg(), Math.round(patch.aimAngleDeg)),
+      );
+    }
+    if (patch.slopeDeg !== undefined) {
+      this._slopeDeg = patch.slopeDeg;
+    }
+    if (patch.fuelRemaining !== undefined) {
+      this._fuel = Math.max(0, Math.min(this.fuelMax, patch.fuelRemaining));
+    }
+    if (patch.vx !== undefined) {
+      this._vx = patch.vx;
+    }
+    if (patch.vy !== undefined) {
+      this._vy = patch.vy;
+    }
+    if (patch.airborne !== undefined) {
+      this._airborne = patch.airborne;
+    }
+    if (patch.burrowed !== undefined) {
+      this._burrowed = patch.burrowed;
+    }
+    if (patch.submerged !== undefined) {
+      this._submerged = patch.submerged;
+    }
+    if (patch.stealthed !== undefined) {
+      this._stealthed = patch.stealthed;
+    }
+    if (patch.defenseMode !== undefined) {
+      this._defenseMode = patch.defenseMode;
+    }
+    if (patch.hp !== undefined) {
+      this._hp = Math.max(0, Math.min(this.maxHp, patch.hp));
+    }
+    if (patch.alive !== undefined) {
+      this._alive = patch.alive;
+    }
+    if (patch.deathReason !== undefined) {
+      this._deathReason = patch.deathReason;
+    }
+  }
+
   public toReadView(): ReadonlyTankView {
     return {
       ...this.toSnapshot(),
@@ -907,6 +1060,7 @@ export class Tank implements CombatantTargetView {
       bleedTurns: this._bleedTurns,
       bleedDamagePerTurn: this._bleedDamagePerTurn,
       wolfGauge: this._wolfGauge,
+      lastDisplacedBySlotIndex: this._lastDisplacedBySlotIndex,
     };
   }
 
@@ -938,6 +1092,7 @@ export class Tank implements CombatantTargetView {
     this._bleedTurns = dto.bleedTurns ?? 0;
     this._bleedDamagePerTurn = dto.bleedDamagePerTurn ?? 0;
     this._wolfGauge = dto.wolfGauge ?? 0;
+    this._lastDisplacedBySlotIndex = dto.lastDisplacedBySlotIndex ?? null;
   }
 
   public static fromSnapshot(dto: TankSnapshotDTO, chassis: TankChassisSpec): Tank {

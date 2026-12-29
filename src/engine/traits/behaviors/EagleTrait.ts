@@ -1,6 +1,11 @@
-import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
-import type { IncomingDamageModifier, TraitActionResult, TraitContext } from '../AnimalTrait.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type {
+  IncomingDamageModifier,
+  TraitContext,
+  TraitExecuteResult,
+} from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
+import type { TraitEffect } from '../TraitEffect.js';
 
 export class EagleTrait extends BaseAnimalTrait {
   public static readonly TAKEOFF_HEIGHT_PX = 18;
@@ -17,29 +22,48 @@ export class EagleTrait extends BaseAnimalTrait {
     return tank.alive && !tank.burrowed && !tank.submerged;
   }
 
-  public override executeActive(tank: Tank, ctx: TraitContext): TraitActionResult {
+  public override executeActive(tank: ReadonlyTankView, _ctx: TraitContext): TraitExecuteResult {
     if (!tank.alive) {
-      return { ok: false, consumesShot: false, label: this.getActionLabel(tank), reason: 'dead' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.getActionLabel(tank),
+        reason: 'dead',
+        effects: [],
+      };
     }
+
     const next = !tank.airborne;
-    tank.setAirborne(next);
+    const label = next ? 'FLY' : 'LAND';
+    const effects: TraitEffect[] = [
+      { kind: 'set_flag', slotIndex: tank.slotIndex, flag: 'airborne', value: next },
+    ];
+
     if (next) {
       const liftY = Math.max(48, tank.y - EagleTrait.TAKEOFF_HEIGHT_PX);
-      tank.setPosition(tank.x, liftY, ctx.terrain);
+      effects.push({
+        kind: 'move_tank',
+        slotIndex: tank.slotIndex,
+        x: tank.x,
+        y: liftY,
+        refreshSlope: false,
+        emitMove: true,
+      });
     } else {
-      tank.settleImmediately(ctx.terrain);
+      effects.push({ kind: 'settle_tank', slotIndex: tank.slotIndex });
     }
-    const label = next ? 'FLY' : 'LAND';
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, label);
+
+    effects.push({ kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label });
     return {
       ok: true,
       consumesShot: false,
       label,
+      effects,
     };
   }
 
   public onIncomingDamage(
-    target: Tank,
+    target: ReadonlyTankView,
     rawDamage: number,
     _ctx: TraitContext,
   ): IncomingDamageModifier {

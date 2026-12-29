@@ -1,6 +1,7 @@
-import type { Tank } from '../../entities/Tank.js';
-import type { TraitContext, TremorDisplacement } from '../AnimalTrait.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type { TraitContext } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
+import type { TraitEffect, TremorDisplacement } from '../TraitEffect.js';
 
 export class ElephantTrait extends BaseAnimalTrait {
   public static readonly TREMOR_RADIUS_PX = 260;
@@ -10,11 +11,12 @@ export class ElephantTrait extends BaseAnimalTrait {
   public readonly mode = 'passive' as const;
   public readonly label = 'QUAKE';
 
-  public onMoveStep(tank: Tank, movedDx: number, ctx: TraitContext): void {
+  public onMoveStep(tank: ReadonlyTankView, movedDx: number, ctx: TraitContext): TraitEffect[] {
     if (Math.abs(movedDx) === 0 || !tank.alive) {
-      return;
+      return [];
     }
 
+    const effects: TraitEffect[] = [];
     const displacements: TremorDisplacement[] = [];
     for (const other of ctx.allTanks) {
       if (
@@ -42,16 +44,37 @@ export class ElephantTrait extends BaseAnimalTrait {
         continue;
       }
 
-      const nx = Math.max(20, Math.min(ctx.terrain.width - 20, other.x + dx));
-      const blocked = ctx.terrain.isSolidWorld(nx, Math.max(0, other.y - 14));
-      let appliedDx = 0;
+      const checkY = Math.max(0, other.y - 14);
+      const dir = Math.sign(dx);
+      const maxSteps = Math.abs(dx);
+      let safeX = other.x;
+      let blocked = false;
+      for (let s = 2; s <= maxSteps; s += 2) {
+        const testX = Math.max(20, Math.min(ctx.terrain.width - 20, other.x + dir * s));
+        if (ctx.terrain.isSolidWorld(testX, checkY)) {
+          blocked = true;
+          break;
+        }
+        safeX = testX;
+      }
       if (!blocked) {
-        appliedDx = nx - other.x;
-        other.setPosition(nx, other.y, ctx.terrain);
-        other.refreshSlope(ctx.terrain);
+        const targetX = Math.max(20, Math.min(ctx.terrain.width - 20, other.x + dx));
+        if (!ctx.terrain.isSolidWorld(targetX, checkY)) {
+          safeX = targetX;
+        }
       }
 
-      const surface = ctx.terrain.findSurfaceBelow(other.x, Math.max(0, other.y - 6));
+      const appliedDx = safeX - other.x;
+      if (appliedDx !== 0) {
+        effects.push({
+          kind: 'displace_tank',
+          slotIndex: other.slotIndex,
+          dx: appliedDx,
+          sourceSlotIndex: tank.slotIndex,
+        });
+      }
+
+      const surface = ctx.terrain.findSurfaceBelow(safeX, Math.max(0, other.y - 6));
       const fell = surface === null || surface > other.y + 4;
       displacements.push({
         slotIndex: other.slotIndex,
@@ -61,8 +84,15 @@ export class ElephantTrait extends BaseAnimalTrait {
     }
 
     if (displacements.length > 0) {
-      ctx.emitTremor?.(tank.x, ElephantTrait.TREMOR_RADIUS_PX, displacements);
+      effects.push({
+        kind: 'tremor',
+        centerX: tank.x,
+        radius: ElephantTrait.TREMOR_RADIUS_PX,
+        displacements,
+      });
     }
+
+    return effects;
   }
 }
 

@@ -1,10 +1,10 @@
 import type { CraterDTO } from '../engine/entities/Crater.js';
 import type { MapDefinition, MapId } from '../engine/terrain/MapGenerator.js';
 import { MapRegistry, mapRegistry } from '../engine/terrain/MapRegistry.js';
-import type { TerrainMask } from '../engine/terrain/TerrainMask.js';
+import type { ReadonlyTerrainView } from '../engine/terrain/TerrainMask.js';
 
 /**
- * Maintains an offscreen pixel-mask canvas synchronized with TerrainMask craters
+ * Maintains an offscreen pixel-mask canvas synchronized with ReadonlyTerrainView craters
  * and renders pure-white blueprint wireframe terrain plus the bottom abyss/bungee line.
  */
 export class TerrainLayer {
@@ -18,7 +18,7 @@ export class TerrainLayer {
     this.mapReg = mapsReg;
   }
 
-  public syncFromMask(mask: TerrainMask): void {
+  public syncFromMask(mask: ReadonlyTerrainView): void {
     const nextKey = `${mask.mapId}_${mask.seed}`;
     const craterCount = mask.getCraterCount();
     this.waterLevelY = mask.waterLevelY;
@@ -107,7 +107,7 @@ export class TerrainLayer {
     this.waterLevelY = 0;
   }
 
-  private buildOffscreenTerrain(mask: TerrainMask): HTMLCanvasElement {
+  private buildOffscreenTerrain(mask: ReadonlyTerrainView): HTMLCanvasElement {
     const off = document.createElement('canvas');
     off.width = mask.cols;
     off.height = mask.rows;

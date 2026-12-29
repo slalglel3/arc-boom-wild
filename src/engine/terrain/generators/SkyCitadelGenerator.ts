@@ -20,6 +20,7 @@ export class SkyCitadelGenerator implements IMapGenerator {
     charredColor: '#292524',
     waterColor: 'rgba(56, 189, 248, 0.35)',
     waterLevelY: 820,
+    waterBasinPolicy: 'floating_gaps',
     bgAsset: '/assets/backgrounds/bg_sky_citadel.jpg',
   };
 

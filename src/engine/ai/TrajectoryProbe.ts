@@ -1,18 +1,18 @@
+import type { ImpactIntent } from '../core/DamageIntent.js';
 import { MAX_FLIGHT_SEC, SIM_DT } from '../core/PhysicsConstants.js';
 import type { Vec2 } from '../core/PhysicsConstants.js';
 import { Projectile } from '../entities/Projectile.js';
-import type { TerrainMask } from '../terrain/TerrainMask.js';
+import type { ReadonlyTerrainView } from '../terrain/TerrainMask.js';
 import { getWeaponBehavior } from '../weapons/behaviors/index.js';
 import type {
   CombatantTargetView,
-  ImpactOutcome,
   ProjectileBehaviorContext,
   ProjectileSeed,
 } from '../weapons/WeaponBehavior.js';
 
 export interface TrajectoryProbeResult {
   readonly path: readonly Vec2[];
-  readonly impact: ImpactOutcome;
+  readonly impact: ImpactIntent;
 }
 
 /**
@@ -21,7 +21,7 @@ export interface TrajectoryProbeResult {
  */
 export function simulateProjectileProbe(
   seed: ProjectileSeed,
-  terrain: TerrainMask,
+  terrain: ReadonlyTerrainView,
   targets: readonly CombatantTargetView[],
   wind: number,
   suddenDeath: boolean,

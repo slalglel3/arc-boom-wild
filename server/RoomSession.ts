@@ -67,6 +67,14 @@ export class RoomSession {
             slopeDeg: ev.slopeDeg,
             alive: ev.alive,
             ...(ev.deathReason !== undefined ? { deathReason: ev.deathReason } : {}),
+            ...(ev.vx !== undefined ? { vx: ev.vx } : {}),
+            ...(ev.vy !== undefined ? { vy: ev.vy } : {}),
+            ...(ev.airborne !== undefined ? { airborne: ev.airborne } : {}),
+            ...(ev.burrowed !== undefined ? { burrowed: ev.burrowed } : {}),
+            ...(ev.submerged !== undefined ? { submerged: ev.submerged } : {}),
+            ...(ev.stealthed !== undefined ? { stealthed: ev.stealthed } : {}),
+            ...(ev.defenseMode !== undefined ? { defenseMode: ev.defenseMode } : {}),
+            ...(ev.hp !== undefined ? { hp: ev.hp } : {}),
             winnerTeam: winner.team,
             winnerLabel: winner.label,
           });
@@ -133,6 +141,20 @@ export class RoomSession {
       return false;
     }
     return this.engine.moveTank({ slotIndex, dir, dtSec });
+  }
+
+  public handleMoveVertical(slotIndex: number, dirY: -1 | 1, dtSec: number): boolean {
+    if (this.engine.getPhase() !== 'aiming' || this.engine.getActiveSlotIndex() !== slotIndex) {
+      return false;
+    }
+    if (dirY !== -1 && dirY !== 1) {
+      return false;
+    }
+    if (!Number.isFinite(dtSec) || dtSec <= 0) {
+      return false;
+    }
+    const clampedDt = Math.min(0.1, Math.max(0.01, dtSec));
+    return this.engine.moveTankVertical({ slotIndex, dirY, dtSec: clampedDt });
   }
 
   public handleAim(

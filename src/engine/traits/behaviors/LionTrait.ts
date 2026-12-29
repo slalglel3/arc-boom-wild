@@ -1,4 +1,4 @@
-import type { Tank } from '../../entities/Tank.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
 import type { FireTraitModifier, TraitContext } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
 
@@ -10,10 +10,13 @@ export class LionTrait extends BaseAnimalTrait {
   public readonly mode = 'passive' as const;
   public readonly label = 'CRIT';
 
-  public onBeforeFire(tank: Tank, ctx: TraitContext): FireTraitModifier {
+  public onBeforeFire(tank: ReadonlyTankView, ctx: TraitContext): FireTraitModifier {
     if (ctx.nextRandom() < LionTrait.CRIT_CHANCE) {
-      ctx.emitCrit?.(tank.slotIndex);
-      return { damageScale: LionTrait.CRIT_DAMAGE_SCALE, isCrit: true };
+      return {
+        damageScale: LionTrait.CRIT_DAMAGE_SCALE,
+        isCrit: true,
+        effects: [{ kind: 'crit', slotIndex: tank.slotIndex }],
+      };
     }
     return { damageScale: 1, isCrit: false };
   }

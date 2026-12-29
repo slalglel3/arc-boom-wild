@@ -1,5 +1,6 @@
-import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
-import type { TraitActionResult, TraitContext } from '../AnimalTrait.js';
+import type { CrocodileGrabEffectDTO } from '../../core/ActiveWorldEffect.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type { TraitContext, TraitExecuteResult } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
 
 export class CrocodileTrait extends BaseAnimalTrait {
@@ -7,13 +8,15 @@ export class CrocodileTrait extends BaseAnimalTrait {
   public static readonly BITE_DAMAGE = 160;
   public static readonly THROW_MIN_OFFSET_PX = 120;
   public static readonly THROW_RANGE_PX = 100;
+  public static readonly THRASH_DURATION_SEC = 0.72;
+  public static readonly THROW_DURATION_SEC = 0.55;
 
   public readonly id = 'crocodile' as const;
   public readonly mode = 'active_attack' as const;
   public readonly label = 'BITE';
 
-  private findNearestEnemy(tank: ReadonlyTankView, ctx: TraitContext): Tank | null {
-    let best: Tank | null = null;
+  private findNearestEnemy(tank: ReadonlyTankView, ctx: TraitContext): ReadonlyTankView | null {
+    let best: ReadonlyTankView | null = null;
     let bestDist = CrocodileTrait.GRAB_RADIUS_PX;
     for (const other of ctx.allTanks) {
       if (
@@ -21,12 +24,16 @@ export class CrocodileTrait extends BaseAnimalTrait {
         other.team === tank.team ||
         other.airborne ||
         other.burrowed ||
-        other.submerged
+        other.submerged ||
+        other.stealthed
       ) {
         continue;
       }
       const dist = Math.hypot(other.x - tank.x, other.y - tank.y);
-      if (dist <= bestDist) {
+      if (
+        dist < bestDist ||
+        (dist === bestDist && best !== null && other.slotIndex < best.slotIndex)
+      ) {
         bestDist = dist;
         best = other;
       }
@@ -41,14 +48,20 @@ export class CrocodileTrait extends BaseAnimalTrait {
     return this.findNearestEnemy(tank, ctx) !== null;
   }
 
-  public override executeActive(tank: Tank, ctx: TraitContext): TraitActionResult {
+  public override executeActive(tank: ReadonlyTankView, ctx: TraitContext): TraitExecuteResult {
     if (!tank.alive) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'dead' };
+      return { ok: false, consumesShot: false, label: this.label, reason: 'dead', effects: [] };
     }
 
     const victim = this.findNearestEnemy(tank, ctx);
     if (!victim) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'no_target_in_range' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.label,
+        reason: 'no_target_in_range',
+        effects: [],
+      };
     }
 
     const sign = ctx.nextRandom() < 0.5 ? -1 : 1;
@@ -61,28 +74,31 @@ export class CrocodileTrait extends BaseAnimalTrait {
         ? Math.min(surface, ctx.terrain.height - 20)
         : ctx.terrain.waterLevelY + 20;
 
-    if (ctx.startCrocodileGrab) {
-      ctx.startCrocodileGrab(tank, victim, toX, toY, CrocodileTrait.BITE_DAMAGE);
-      ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'BITE');
-      return {
-        ok: true,
-        consumesShot: true,
-        label: this.label,
-      };
-    }
+    const grabEffect: CrocodileGrabEffectDTO = {
+      id: `grab_${ctx.turnNumber ?? 0}_${tank.slotIndex}_${victim.slotIndex}`,
+      kind: 'crocodile_grab',
+      attackerSlotIndex: tank.slotIndex,
+      victimSlotIndex: victim.slotIndex,
+      toX,
+      toY,
+      damage: CrocodileTrait.BITE_DAMAGE,
+      elapsedSec: 0,
+      thrashDurationSec: CrocodileTrait.THRASH_DURATION_SEC,
+      thrown: false,
+      throwStartX: victim.x,
+      throwStartY: victim.y,
+      throwElapsedSec: 0,
+      throwDurationSec: CrocodileTrait.THROW_DURATION_SEC,
+    };
 
-    const applied = victim.applyDamage(CrocodileTrait.BITE_DAMAGE);
-    if (victim.alive) {
-      victim.setPosition(toX, Math.max(40, toY - 24), ctx.terrain);
-      victim.applyKnockback(ctx.terrain, 0, -18);
-    }
-
-    ctx.emitCrocodileThrow?.(tank.slotIndex, victim.slotIndex, toX, toY, applied.actualDamage);
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'BITE');
     return {
       ok: true,
       consumesShot: true,
       label: this.label,
+      effects: [
+        { kind: 'start_world_effect', effect: grabEffect },
+        { kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label: this.label },
+      ],
     };
   }
 }

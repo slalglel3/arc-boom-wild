@@ -1,5 +1,5 @@
-import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
-import type { TraitActionResult, TraitContext } from '../AnimalTrait.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type { TraitContext, TraitExecuteResult } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
 
 export class TurtleTrait extends BaseAnimalTrait {
@@ -15,18 +15,26 @@ export class TurtleTrait extends BaseAnimalTrait {
     return tank.alive;
   }
 
-  public override executeActive(tank: Tank, ctx: TraitContext): TraitActionResult {
+  public override executeActive(tank: ReadonlyTankView, _ctx: TraitContext): TraitExecuteResult {
     if (!tank.alive) {
-      return { ok: false, consumesShot: false, label: this.getActionLabel(tank), reason: 'dead' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.getActionLabel(tank),
+        reason: 'dead',
+        effects: [],
+      };
     }
     const next = !tank.defenseMode;
-    tank.setDefenseMode(next);
     const label = next ? 'DEF' : 'ATK';
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, label);
     return {
       ok: true,
       consumesShot: false,
       label,
+      effects: [
+        { kind: 'set_flag', slotIndex: tank.slotIndex, flag: 'defenseMode', value: next },
+        { kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label },
+      ],
     };
   }
 }
