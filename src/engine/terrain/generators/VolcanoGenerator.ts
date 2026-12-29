@@ -1,5 +1,5 @@
 import type { SeededRng } from '../../core/SeededRng.js';
-import { carveFloatingIsland } from '../MapGenerator.js';
+import { carveFloatingIsland, carveWaterBasin } from '../MapGenerator.js';
 import type { IMapGenerator, MapDefinition } from '../MapGenerator.js';
 
 export class VolcanoGenerator implements IMapGenerator {
@@ -20,6 +20,7 @@ export class VolcanoGenerator implements IMapGenerator {
     charredColor: '#0c0a09',
     waterColor: 'rgba(249, 115, 22, 0.45)',
     waterLevelY: 840,
+    waterBasinPolicy: 'carved_trench',
     bgAsset: '/assets/backgrounds/bg_volcano.jpg',
   };
 
@@ -65,6 +66,11 @@ export class VolcanoGenerator implements IMapGenerator {
         }
       }
     }
+
+    // Carve flanking basins below the floating islands before placing the islands.
+    const waterY = this.definition.waterLevelY;
+    carveWaterBasin(cells, cols, rows, cellSize, width * 0.24, 120, waterY, 110);
+    carveWaterBasin(cells, cols, rows, cellSize, width * 0.76, 120, waterY, 110);
 
     carveFloatingIsland(cells, cols, rows, cellSize, width * 0.24, 460, 130, 34);
     carveFloatingIsland(cells, cols, rows, cellSize, width * 0.76, 460, 130, 34);

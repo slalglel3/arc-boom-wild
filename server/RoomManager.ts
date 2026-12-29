@@ -203,6 +203,10 @@ export class RoomManager {
         this.handleBattleMove(client, msg.dir, msg.dtSec);
         return;
 
+      case 'battle_move_vertical':
+        this.handleBattleMoveVertical(client, msg.dirY, msg.dtSec);
+        return;
+
       case 'battle_aim':
         this.handleBattleAim(client, msg);
         return;
@@ -730,6 +734,28 @@ export class RoomManager {
       return;
     }
     room.session.handleMove(slotIndex, dir, dtSec);
+  }
+
+  private handleBattleMoveVertical(client: TransportClient, dirY: -1 | 1, dtSec: number): void {
+    const room = this.getRoomAndHostCheck(client, false);
+    if (!room || room.phase !== 'battle' || !room.session) {
+      return;
+    }
+    if (dirY !== -1 && dirY !== 1) {
+      return;
+    }
+    if (!Number.isFinite(dtSec) || dtSec <= 0) {
+      return;
+    }
+    const slotIndex = this.resolveCombatantSlot(client, room);
+    if (slotIndex === null) {
+      return;
+    }
+    const active = room.session.getActiveCombatantView();
+    if (!active || active.kind !== 'human' || active.slotIndex !== slotIndex) {
+      return;
+    }
+    room.session.handleMoveVertical(slotIndex, dirY, dtSec);
   }
 
   private handleBattleAim(

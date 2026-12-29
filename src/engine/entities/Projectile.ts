@@ -8,7 +8,7 @@ import {
 } from '../core/PhysicsConstants.js';
 import type { Vec2 } from '../core/PhysicsConstants.js';
 import type {
-  ImpactOutcome,
+  ImpactIntent,
   MutableProjectileKinematics,
   ProjectileBehaviorContext,
   ProjectileSeed,
@@ -32,7 +32,7 @@ export interface ProjectileStepResult {
   readonly launchedNow: boolean;
   readonly impactedNow: boolean;
   readonly enteredWaterNow: boolean;
-  readonly impact: ImpactOutcome | null;
+  readonly impact: ImpactIntent | null;
 }
 
 /**
@@ -55,7 +55,7 @@ export class Projectile {
   private impacted = false;
   private inWater = false;
   public readonly launchedUnderwater: boolean;
-  private impact: ImpactOutcome | null = null;
+  private impact: ImpactIntent | null = null;
 
   constructor(seed: ProjectileSeed, behavior?: WeaponBehavior) {
     this.seed = seed;
@@ -250,7 +250,7 @@ export class Projectile {
     return this.impacted;
   }
 
-  public getImpact(): ImpactOutcome | null {
+  public getImpact(): ImpactIntent | null {
     return this.impact;
   }
 

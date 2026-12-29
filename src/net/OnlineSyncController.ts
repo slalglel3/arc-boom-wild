@@ -177,6 +177,14 @@ export class OnlineSyncController {
       fuel: msg.fuel,
       alive: msg.alive,
       deathReason: msg.deathReason,
+      ...(msg.vx !== undefined ? { vx: msg.vx } : {}),
+      ...(msg.vy !== undefined ? { vy: msg.vy } : {}),
+      ...(msg.airborne !== undefined ? { airborne: msg.airborne } : {}),
+      ...(msg.burrowed !== undefined ? { burrowed: msg.burrowed } : {}),
+      ...(msg.submerged !== undefined ? { submerged: msg.submerged } : {}),
+      ...(msg.stealthed !== undefined ? { stealthed: msg.stealthed } : {}),
+      ...(msg.defenseMode !== undefined ? { defenseMode: msg.defenseMode } : {}),
+      ...(msg.hp !== undefined ? { hp: msg.hp } : {}),
     });
     if (!applied) {
       return;
@@ -233,7 +241,11 @@ export class OnlineSyncController {
     }
 
     const res = this.mirror.stepSimulation(dtSec);
-    if (res.stateChanged || this.mirror.getReadView().liveProjectiles.length > 0) {
+    const hasPendingVisualState =
+      res.stateChanged ||
+      this.mirror.getReadView().liveProjectiles.length > 0 ||
+      (this.mirror.toSnapshot().activeEffects?.length ?? 0) > 0;
+    if (hasPendingVisualState) {
       this.notifyStateChanged();
     }
 
@@ -275,7 +287,10 @@ export class OnlineSyncController {
   }
 
   public onTraitExecuted(msg: Extract<ServerMessage, { type: 'trait_executed' }>): void {
-    if (msg.state.match) {
+    if (
+      msg.state.match &&
+      !(this.syncState === 'simulating_mirror' && msg.state.match.phase === 'resolving')
+    ) {
       this.pendingAuthoritativeResolve = null;
       this.reconcile(msg.state.match);
     }

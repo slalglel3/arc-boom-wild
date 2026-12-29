@@ -17,6 +17,7 @@ export interface WeaponPipelineParams {
   readonly shooterX: number;
   readonly shooterY: number;
   readonly shooterSlopeDeg?: number;
+  readonly maxLocalAimDeg?: number;
   readonly weapon: WeaponSpec;
   readonly power: number;
   readonly angleDeg: number;
@@ -54,6 +55,7 @@ export function buildWeaponSeeds(
       shooterX: params.shooterX,
       shooterY: params.shooterY,
       shooterSlopeDeg: params.shooterSlopeDeg ?? 0,
+      ...(params.maxLocalAimDeg !== undefined ? { maxLocalAimDeg: params.maxLocalAimDeg } : {}),
       weapon: params.weapon,
       power: clampedPower,
       angleDeg: params.angleDeg,

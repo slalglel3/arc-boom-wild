@@ -67,25 +67,34 @@ function flattenBand(terrain: TerrainMask, cx: number, surfaceY: number, halfWid
 }
 
 describe('All 12 Animal Robot Traits', () => {
-  it('lion: triggers 20% crit / 2x damage deterministically via RNG', () => {
+  it('lion: triggers 20% crit / 2x damage deterministically via RNG and emits crit TraitEffect', () => {
     const lion = makeTank(0, 'lion', 300, 400, 0, 1);
     const mod = tankRegistry.get('lion');
-    const crits: number[] = [];
     const rngSeq = [0.15, 0.25, 0.0, 0.99, 0.199];
     let idx = 0;
     const ctx = {
       terrain: createTerrain(),
       allTanks: [lion],
       nextRandom: () => rngSeq[idx++ % rngSeq.length]!,
-      emitCrit: (slot: number) => crits.push(slot),
     };
 
-    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({ damageScale: 2, isCrit: true });
+    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({
+      damageScale: 2,
+      isCrit: true,
+      effects: [{ kind: 'crit', slotIndex: 0 }],
+    });
     expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({ damageScale: 1, isCrit: false });
-    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({ damageScale: 2, isCrit: true });
+    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({
+      damageScale: 2,
+      isCrit: true,
+      effects: [{ kind: 'crit', slotIndex: 0 }],
+    });
     expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({ damageScale: 1, isCrit: false });
-    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({ damageScale: 2, isCrit: true });
-    expect(crits).toEqual([0, 0, 0]);
+    expect(mod.trait.onBeforeFire!(lion, ctx)).toEqual({
+      damageScale: 2,
+      isCrit: true,
+      effects: [{ kind: 'crit', slotIndex: 0 }],
+    });
   });
 
   it('giraffe: has maxLocalAimDeg === 90 and high climbAngleDeg === 78', () => {
@@ -99,7 +108,7 @@ describe('All 12 Animal Robot Traits', () => {
     expect(giraffe.aimAngleDeg).toBe(90);
   });
 
-  it('elephant: moving shifts alive grounded tanks within 260px (incl. allies, excl. airborne/burrowed) by -3..+3px and emits GroundTremor', () => {
+  it('elephant: moving returns displace_tank (with sourceSlotIndex) and tremor effects for grounded tanks within 260px', () => {
     const terrain = createTerrain();
     flattenBand(terrain, 500, 400, 400);
 
@@ -112,43 +121,34 @@ describe('All 12 Animal Robot Traits', () => {
     const moleBurrow = makeTank(5, 'mole', 540, 400, 1, 1);
     moleBurrow.setBurrowed(true);
 
-    const tremors: Array<{
-      centerX: number;
-      radius: number;
-      displacements: readonly { slotIndex: number; dx: number; fell: boolean }[];
-    }> = [];
     const ctx = {
       terrain,
       allTanks: [elephant, allyNear, enemyNear, enemyFar, eagleAir, moleBurrow],
       nextRandom: () => 0.99, // maps to +3px
-      emitTremor: (
-        centerX: number,
-        radius: number,
-        displacements: readonly { slotIndex: number; dx: number; fell: boolean }[],
-      ) => {
-        tremors.push({ centerX, radius, displacements });
-      },
     };
 
-    const allyStartX = allyNear.x;
-    const enemyNearStartX = enemyNear.x;
-    const enemyFarStartX = enemyFar.x;
-    const eagleStartX = eagleAir.x;
-    const moleStartX = moleBurrow.x;
+    const effects = tankRegistry.get('elephant').trait.onMoveStep!(elephant, 4, ctx);
 
-    tankRegistry.get('elephant').trait.onMoveStep!(elephant, 4, ctx);
-
-    expect(tremors.length).toBe(1);
-    expect(tremors[0]!.radius).toBe(260);
-    expect(tremors[0]!.displacements.map((d) => d.slotIndex).sort()).toEqual([1, 2]);
-    for (const d of tremors[0]!.displacements) {
+    const displacements = effects.filter((e) => e.kind === 'displace_tank');
+    expect(displacements.map((d) => d.slotIndex).sort()).toEqual([1, 2]);
+    for (const d of displacements) {
+      expect(d.sourceSlotIndex).toBe(elephant.slotIndex);
       expect(Math.abs(d.dx)).toBeLessThanOrEqual(3);
+      expect(d.dx).toBe(3);
     }
-    expect(allyNear.x - allyStartX).toBe(3);
-    expect(enemyNear.x - enemyNearStartX).toBe(3);
-    expect(enemyFar.x).toBe(enemyFarStartX);
-    expect(eagleAir.x).toBe(eagleStartX);
-    expect(moleBurrow.x).toBe(moleStartX);
+
+    const tremor = effects.find((e) => e.kind === 'tremor');
+    expect(tremor).toBeDefined();
+    if (tremor && tremor.kind === 'tremor') {
+      expect(tremor.radius).toBe(260);
+      expect(tremor.displacements.map((d) => d.slotIndex).sort()).toEqual([1, 2]);
+      for (const d of tremor.displacements) {
+        expect(Math.abs(d.dx)).toBeLessThanOrEqual(3);
+      }
+    }
+    // Pure hook does not mutate tank positions directly.
+    expect(allyNear.x).toBe(580);
+    expect(enemyNear.x).toBe(380);
   });
 
   it('turtle: executeTrait toggles defenseMode (60% dmg reduction, 40% move speed, 25° climb) without consuming shot', () => {
@@ -205,18 +205,23 @@ describe('All 12 Animal Robot Traits', () => {
     expect(fireRes).not.toBeNull();
   });
 
-  it('chameleon: enters stealth on turn start and breaks stealth on move step', () => {
+  it('chameleon: emits stealth set_flag on turn start and breaks stealth on move step', () => {
     const terrain = createTerrain();
     const cham = makeTank(0, 'chameleon', 400, 400, 0, 1);
     const trait = tankRegistry.get('chameleon').trait;
     const ctx = { terrain, allTanks: [cham], nextRandom: () => 0.5 };
 
-    expect(cham.stealthed).toBe(false);
-    trait.onTurnStart!(cham, ctx);
-    expect(cham.stealthed).toBe(true);
+    const startEffects = trait.onTurnStart!(cham, ctx);
+    expect(startEffects).toEqual([
+      { kind: 'set_flag', slotIndex: cham.slotIndex, flag: 'stealthed', value: true },
+      { kind: 'activate', slotIndex: cham.slotIndex, traitId: 'chameleon', label: 'CLOAK' },
+    ]);
 
-    trait.onMoveStep!(cham, 2, ctx);
-    expect(cham.stealthed).toBe(false);
+    cham.setStealthed(true);
+    const moveEffects = trait.onMoveStep!(cham, 2, ctx);
+    expect(moveEffects).toEqual([
+      { kind: 'set_flag', slotIndex: cham.slotIndex, flag: 'stealthed', value: false },
+    ]);
   });
 
   it('leopard: executeTrait (JUMP) jumps over <=95px obstacle consuming 40 fuel while allowing same-turn firing', () => {
@@ -264,7 +269,7 @@ describe('All 12 Animal Robot Traits', () => {
     expect(fireRes).not.toBeNull();
   });
 
-  it('eagle: toggles FLY/LAND, drops from air when hit, and triggers proportional fall damage StatusTicked("fall")', () => {
+  it('eagle: toggles FLY/LAND via pure effects, drops from air when hit, and triggers proportional fall damage StatusTicked("fall")', () => {
     const { engine, terrain, tanks } = createTwoTankEngine('eagle', 'lion');
     flattenBand(terrain, 500, 400, 300);
     const eagle = tanks[0]!;
@@ -274,16 +279,30 @@ describe('All 12 Animal Robot Traits', () => {
     (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = eagle.slotIndex;
     (engine as unknown as { phase: string }).phase = 'aiming';
 
+    const eagleTrait = tankRegistry.get('eagle').trait;
     const flyRes = engine.executeTrait({ slotIndex: eagle.slotIndex });
     expect(flyRes.ok).toBe(true);
     expect(eagle.airborne).toBe(true);
     expect(eagle.y).toBeLessThan(400);
 
+    // Pure LAND hook emits set_flag(airborne: false) before settle_tank and a single activate.
+    const landHook = eagleTrait.executeActive!(eagle, {
+      terrain,
+      allTanks: tanks,
+      nextRandom: () => 0.5,
+    });
+    expect(landHook.ok).toBe(true);
+    expect(landHook.effects).toEqual([
+      { kind: 'set_flag', slotIndex: eagle.slotIndex, flag: 'airborne', value: false },
+      { kind: 'settle_tank', slotIndex: eagle.slotIndex },
+      { kind: 'activate', slotIndex: eagle.slotIndex, traitId: 'eagle', label: 'LAND' },
+    ]);
+
     const highY = 300;
     eagle.setPosition(480, highY);
     eagle.setAirborne(true);
 
-    const mod = tankRegistry.get('eagle').trait.onIncomingDamage!(eagle, 20, {
+    const mod = eagleTrait.onIncomingDamage!(eagle, 20, {
       terrain,
       allTanks: tanks,
       nextRandom: () => 0.5,
@@ -295,11 +314,21 @@ describe('All 12 Animal Robot Traits', () => {
       pendingDomainEvents: DomainEvent[];
     };
     priv.applyImpact(lion.slotIndex, {
+      projectileId: 'test_eagle_drop',
       x: eagle.x,
       y: eagle.y - 12,
       outOfBounds: false,
       craters: [{ x: eagle.x, y: eagle.y, radius: 10, shape: 'circle' }],
-      damageEvents: [{ targetSlotIndex: eagle.slotIndex, damage: 10, knockbackX: 0, knockbackY: 0, delayPenalty: 0 }],
+      damageIntents: [
+        {
+          targetSlotIndex: eagle.slotIndex,
+          rawDamage: 10,
+          knockbackX: 0,
+          knockbackY: 0,
+          delayPenalty: 0,
+          cause: 'projectile',
+        },
+      ],
     });
     expect(eagle.airborne).toBe(false);
     (engine as unknown as {
@@ -337,35 +366,41 @@ describe('All 12 Animal Robot Traits', () => {
     }
   });
 
-  it('rhinoceros: moving into enemy pushes enemy back and deals 45 + 35 collision/push damage', () => {
+  it('rhinoceros: rams only enemies in front via displace_tank + rhino_ram DamageIntent and ignores enemy behind when walking away', () => {
     const terrain = createTerrain();
     flattenBand(terrain, 500, 400, 300);
 
     const rhino = makeTank(0, 'rhinoceros', 500, 400, 0, 1);
-    const enemy = makeTank(1, 'turtle', 528, 400, 1, -1);
-    const startEnemyHp = enemy.hp;
-    const startEnemyX = enemy.x;
-
-    tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 4, {
+    const enemyAhead = makeTank(1, 'turtle', 528, 400, 1, -1);
+    const ctx = {
       terrain,
-      allTanks: [rhino, enemy],
+      allTanks: [rhino, enemyAhead],
       nextRandom: () => 0.5,
-    });
+    };
 
-    const pushed1X = enemy.x;
-    const dmg1 = startEnemyHp - enemy.hp;
-    expect(pushed1X).toBeGreaterThan(startEnemyX);
-    expect(dmg1).toBe(Math.round((pushed1X - startEnemyX) * 1.5));
+    const forwardEffects = tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 4, ctx);
+    const displace = forwardEffects.find((e) => e.kind === 'displace_tank');
+    const dmg = forwardEffects.find((e) => e.kind === 'apply_damage');
+    const act = forwardEffects.filter((e) => e.kind === 'activate');
 
-    // Moving rhino forward again continues pushing and deals additional distance-scaled damage
-    rhino.setPosition(pushed1X - 24, 400);
-    tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, 8, {
-      terrain,
-      allTanks: [rhino, enemy],
-      nextRandom: () => 0.5,
-    });
-    expect(enemy.x).toBeGreaterThan(pushed1X);
-    expect(startEnemyHp - enemy.hp).toBeGreaterThan(dmg1);
+    expect(displace).toBeDefined();
+    if (displace && displace.kind === 'displace_tank') {
+      expect(displace.slotIndex).toBe(enemyAhead.slotIndex);
+      expect(displace.sourceSlotIndex).toBe(rhino.slotIndex);
+      expect(displace.dx).toBeGreaterThan(0);
+    }
+    expect(dmg).toBeDefined();
+    if (dmg && dmg.kind === 'apply_damage') {
+      expect(dmg.intent.cause).toBe('rhino_ram');
+      expect(dmg.intent.triggerOnDamageDealt).toBe(true);
+      expect(dmg.intent.targetSlotIndex).toBe(enemyAhead.slotIndex);
+      expect(dmg.intent.rawDamage).toBeGreaterThan(0);
+    }
+    expect(act.length).toBe(1);
+
+    // Moving left (away from enemyAhead at +28px) must NOT drag/ram the enemy behind.
+    const retreatEffects = tankRegistry.get('rhinoceros').trait.onMoveStep!(rhino, -4, ctx);
+    expect(retreatEffects).toEqual([]);
   });
 
   it('shark: submerged horizontal movement is blocked by solid terrain', () => {
@@ -386,7 +421,7 @@ describe('All 12 Animal Robot Traits', () => {
     expect(shark.x).toBe(505);
   });
 
-  it('crocodile: executeTrait (BITE) only works within 48px, thrashes then throws victim for 160 dmg, emits CrocodileThrow, and consumes shot', () => {
+  it('crocodile: skips stealthed enemies, emits start_world_effect(crocodile_grab), only works within 48px, thrashes then throws for 160 dmg', () => {
     const { engine, terrain, tanks } = createTwoTankEngine('crocodile', 'lion');
     flattenBand(terrain, 500, 400, 300);
     const croc = tanks[0]!;
@@ -396,11 +431,35 @@ describe('All 12 Animal Robot Traits', () => {
     (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = croc.slotIndex;
     (engine as unknown as { phase: string }).phase = 'aiming';
 
+    const crocTrait = tankRegistry.get('crocodile').trait;
     expect(engine.executeTrait({ slotIndex: croc.slotIndex }).ok).toBe(false);
+
+    // Enemy within 48px but stealthed must be skipped.
+    victim.setPosition(518, 400);
+    victim.setStealthed(true);
+    expect(
+      crocTrait.canActivate(croc, { terrain, allTanks: tanks, nextRandom: () => 0.5 }),
+    ).toBe(false);
+    victim.setStealthed(false);
+
+    // Pure hook emits start_world_effect + single activate.
+    const hookRes = crocTrait.executeActive!(croc, {
+      terrain,
+      allTanks: tanks,
+      turnNumber: 3,
+      nextRandom: () => 0.5,
+    });
+    expect(hookRes.ok).toBe(true);
+    expect(hookRes.consumesShot).toBe(true);
+    const grabEffect = hookRes.effects.find((e) => e.kind === 'start_world_effect');
+    expect(grabEffect).toBeDefined();
+    if (grabEffect && grabEffect.kind === 'start_world_effect') {
+      expect(grabEffect.effect.kind).toBe('crocodile_grab');
+    }
+    expect(hookRes.effects.filter((e) => e.kind === 'activate').length).toBe(1);
 
     const emitted: DomainEvent[] = [];
     const unsub = engine.subscribe((e) => emitted.push(e));
-    victim.setPosition(518, 400); // within 48px
     const hpBefore = victim.hp;
     const xBefore = victim.x;
     const biteRes = engine.executeTrait({ slotIndex: croc.slotIndex });
@@ -442,32 +501,33 @@ describe('All 12 Animal Robot Traits', () => {
     expect(eagle.aimAngleDeg).toBe(52);
   });
 
-  it('wolf: charges wolfGauge on movement and spawns WolfPup at 100%', () => {
+  it('wolf: emits add_wolf_gauge, then spawn_wolf_pup + reset_wolf_gauge + activate at >=100%', () => {
     const { terrain, tanks } = createTwoTankEngine('wolf', 'lion');
     const wolf = tanks[0]!;
-    let spawnedCount = 0;
     const wolfTrait = tankRegistry.get('wolf').trait;
-    wolfTrait.onMoveStep!(wolf, 50, {
-      terrain,
-      allTanks: tanks,
-      nextRandom: () => 0.5,
-      spawnWolfPup: () => {
-        spawnedCount += 1;
-      },
-    });
-    expect(wolf.wolfGauge).toBeGreaterThan(0);
-    expect(spawnedCount).toBe(0);
+    const ctx = { terrain, allTanks: tanks, nextRandom: () => 0.5 };
 
-    wolfTrait.onMoveStep!(wolf, 50, {
-      terrain,
-      allTanks: tanks,
-      nextRandom: () => 0.5,
-      spawnWolfPup: () => {
-        spawnedCount += 1;
-      },
-    });
-    expect(spawnedCount).toBe(1);
-    expect(wolf.wolfGauge).toBe(0);
+    const step1 = wolfTrait.onMoveStep!(wolf, 50, ctx);
+    expect(step1.length).toBe(1);
+    expect(step1[0]!.kind).toBe('add_wolf_gauge');
+    if (step1[0]!.kind === 'add_wolf_gauge') {
+      expect(step1[0]!.slotIndex).toBe(wolf.slotIndex);
+      expect(step1[0]!.amount).toBeCloseTo(55, 6);
+    }
+
+    // Simulate engine applying step1 gauge increment.
+    wolf.addWolfGauge(55);
+    const step2 = wolfTrait.onMoveStep!(wolf, 50, ctx);
+    expect(step2.length).toBe(4);
+    expect(step2[0]!.kind).toBe('add_wolf_gauge');
+    if (step2[0]!.kind === 'add_wolf_gauge') {
+      expect(step2[0]!.amount).toBeCloseTo(55, 6);
+    }
+    expect(step2.slice(1)).toEqual([
+      { kind: 'spawn_wolf_pup', ownerSlotIndex: wolf.slotIndex },
+      { kind: 'reset_wolf_gauge', slotIndex: wolf.slotIndex },
+      { kind: 'activate', slotIndex: wolf.slotIndex, traitId: 'wolf', label: 'PACK' },
+    ]);
   });
 
   it('wolf: spawns WolfPup on turn start (cap 5), creeps away, expires after 5 turns with 26px crater, and explodes on 22px contact for 75 dmg', () => {
@@ -521,7 +581,7 @@ describe('All 12 Animal Robot Traits', () => {
     expect(enemyHpBefore - enemy.hp).toBe(75);
   });
 
-  it('mole: executeTrait (DIG/UP) dodges normal surface shots, gets exposed by crater, and deals 120 suffocation dmg after >3 turns burrowed', () => {
+  it('mole: DIG rejects water/void, dodges normal surface shots, gets exposed by crater, and emits status_tick(suffocation) after >3 turns', () => {
     const { engine, terrain, tanks } = createTwoTankEngine('mole', 'lion');
     flattenBand(terrain, 500, 400, 300);
     const mole = tanks[0]!;
@@ -530,6 +590,18 @@ describe('All 12 Animal Robot Traits', () => {
     lion.setPosition(620, 400);
     (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = mole.slotIndex;
     (engine as unknown as { phase: string }).phase = 'aiming';
+
+    const moleTrait = tankRegistry.get('mole').trait;
+
+    // DIG over open air / void must fail cleanly.
+    const voidMole = makeTank(2, 'mole', 100, 100, 0, 1);
+    const voidDig = moleTrait.executeActive!(voidMole, {
+      terrain,
+      allTanks: [voidMole],
+      nextRandom: () => 0.5,
+    });
+    expect(voidDig.ok).toBe(false);
+    expect(voidDig.reason).toBe('no_solid_ground');
 
     const digRes = engine.executeTrait({ slotIndex: mole.slotIndex });
     expect(digRes.ok).toBe(true);
@@ -560,20 +632,35 @@ describe('All 12 Animal Robot Traits', () => {
       terrain,
       wind: 0,
       targets: [mole],
-      rng: { next: () => 0.5 } as never,
+      suddenDeath: false,
     });
-    expect(normalImpact.damageEvents.some((h) => h.slotIndex === mole.slotIndex)).toBe(false);
+    expect(normalImpact.damageIntents.some((h) => h.targetSlotIndex === mole.slotIndex)).toBe(false);
 
-    // Suffocation: > 3 turns burrowed deals 120 dmg.
-    const hpBefore = mole.hp;
-    const moleTrait = tankRegistry.get('mole').trait;
+    // Suffocation: > 3 turns burrowed emits status_tick('suffocation', 120).
     const ctx = { terrain, allTanks: tanks, nextRandom: () => 0.5 };
-    moleTrait.onTurnStart!(mole, ctx); // turn 1
-    moleTrait.onTurnStart!(mole, ctx); // turn 2
-    moleTrait.onTurnStart!(mole, ctx); // turn 3
-    expect(mole.hp).toBe(hpBefore);
-    moleTrait.onTurnStart!(mole, ctx); // turn 4 -> suffocation!
-    expect(hpBefore - mole.hp).toBe(120);
+    for (let turn = 1; turn <= 3; turn++) {
+      const turnEffects = moleTrait.onTurnStart!(mole, ctx);
+      expect(turnEffects).toEqual([
+        { kind: 'increment_burrow_turns', slotIndex: mole.slotIndex },
+      ]);
+      mole.incrementBurrowTurns();
+    }
+    const turn4Effects = moleTrait.onTurnStart!(mole, ctx);
+    expect(turn4Effects).toEqual([
+      { kind: 'increment_burrow_turns', slotIndex: mole.slotIndex },
+      {
+        kind: 'status_tick',
+        slotIndex: mole.slotIndex,
+        status: 'suffocation',
+        rawDamage: 120,
+      },
+      {
+        kind: 'activate',
+        slotIndex: mole.slotIndex,
+        traitId: 'mole',
+        label: 'SUFFOCATE',
+      },
+    ]);
 
     // Crater carved over burrowed mole exposes it.
     const priv = engine as unknown as {
@@ -581,16 +668,17 @@ describe('All 12 Animal Robot Traits', () => {
     };
     terrain.carveCrater(new Crater(mole.x, mole.y, 40, 'circle'));
     priv.applyImpact(lion.slotIndex, {
+      projectileId: 'test_unburrow',
       x: mole.x,
       y: mole.y,
       outOfBounds: false,
       craters: [{ x: mole.x, y: mole.y, radius: 40, shape: 'circle' }],
-      damageEvents: [],
+      damageIntents: [],
     });
     expect(mole.burrowed).toBe(false);
   });
 
-  it('shark: executeTrait (DIVE/UP) near waterline and dealing damage inflicts 3-turn 45 dmg bleed/leak', () => {
+  it('shark: executeTrait (DIVE/UP) emits move_tank(emitMove: true) on UP and onDamageDealt returns apply_bleed', () => {
     const { engine, terrain, tanks } = createTwoTankEngine('shark', 'lion');
     const shark = tanks[0]!;
     const victim = tanks[1]!;
@@ -599,8 +687,29 @@ describe('All 12 Animal Robot Traits', () => {
     (engine as unknown as { activeSlotIndex: number; phase: string }).activeSlotIndex = shark.slotIndex;
     (engine as unknown as { phase: string }).phase = 'aiming';
 
-    // Shark starts submerged swimming in water
+    const sharkTrait = tankRegistry.get('shark').trait;
+
+    // Shark starts submerged swimming in water.
     expect(shark.submerged).toBe(true);
+    const upHook = sharkTrait.executeActive!(shark, {
+      terrain,
+      allTanks: tanks,
+      nextRandom: () => 0.5,
+    });
+    expect(upHook.ok).toBe(true);
+    expect(upHook.effects).toEqual([
+      { kind: 'set_flag', slotIndex: shark.slotIndex, flag: 'submerged', value: false },
+      {
+        kind: 'move_tank',
+        slotIndex: shark.slotIndex,
+        x: shark.x,
+        y: Math.max(0, terrain.waterLevelY - 4),
+        refreshSlope: false,
+        emitMove: true,
+      },
+      { kind: 'activate', slotIndex: shark.slotIndex, traitId: 'shark', label: 'UP' },
+    ]);
+
     const upRes = engine.executeTrait({ slotIndex: shark.slotIndex });
     expect(upRes.ok).toBe(true);
     expect(shark.submerged).toBe(false);
@@ -609,12 +718,21 @@ describe('All 12 Animal Robot Traits', () => {
     expect(diveRes.ok).toBe(true);
     expect(shark.submerged).toBe(true);
 
-    const sharkTrait = tankRegistry.get('shark').trait;
-    sharkTrait.onDamageDealt!(shark, victim, 50, {
+    const bleedEffects = sharkTrait.onDamageDealt!(shark, victim, 50, {
       terrain,
       allTanks: tanks,
       nextRandom: () => 0.5,
     });
+    expect(bleedEffects).toEqual([
+      {
+        kind: 'apply_bleed',
+        targetSlotIndex: victim.slotIndex,
+        turns: 3,
+        damagePerTurn: 45,
+      },
+    ]);
+
+    victim.applyBleed(3, 45);
     expect(victim.bleedTurns).toBe(3);
     expect(victim.bleedDamagePerTurn).toBe(45);
 
@@ -623,5 +741,69 @@ describe('All 12 Animal Robot Traits', () => {
     expect(tick.damage).toBe(45);
     expect(hpBefore - victim.hp).toBe(45);
     expect(victim.bleedTurns).toBe(2);
+  });
+
+  it('all 6 active traits emit exactly 1 activate effect per executeActive call', () => {
+    const terrain = createTerrain();
+    flattenBand(terrain, 500, 400, 300);
+
+    const cases: Array<{ id: TankId; setup: () => { tank: Tank; all: Tank[] } }> = [
+      {
+        id: 'crocodile',
+        setup: () => {
+          const croc = makeTank(0, 'crocodile', 500, 400, 0, 1);
+          const victim = makeTank(1, 'lion', 520, 400, 1, -1);
+          return { tank: croc, all: [croc, victim] };
+        },
+      },
+      {
+        id: 'eagle',
+        setup: () => {
+          const eagle = makeTank(0, 'eagle', 500, 400, 0, 1);
+          return { tank: eagle, all: [eagle] };
+        },
+      },
+      {
+        id: 'leopard',
+        setup: () => {
+          const leopard = makeTank(0, 'leopard', 500, 400, 0, 1);
+          return { tank: leopard, all: [leopard] };
+        },
+      },
+      {
+        id: 'mole',
+        setup: () => {
+          const mole = makeTank(0, 'mole', 500, 400, 0, 1);
+          return { tank: mole, all: [mole] };
+        },
+      },
+      {
+        id: 'shark',
+        setup: () => {
+          const shark = makeTank(0, 'shark', 500, terrain.waterLevelY - 8, 0, 1);
+          shark.setSubmerged(true);
+          return { tank: shark, all: [shark] };
+        },
+      },
+      {
+        id: 'turtle',
+        setup: () => {
+          const turtle = makeTank(0, 'turtle', 500, 400, 0, 1);
+          return { tank: turtle, all: [turtle] };
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const { tank, all } = c.setup();
+      const res = tankRegistry.get(c.id).trait.executeActive!(tank, {
+        terrain,
+        allTanks: all,
+        turnNumber: 1,
+        nextRandom: () => 0.5,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.effects.filter((e) => e.kind === 'activate').length).toBe(1);
+    }
   });
 });

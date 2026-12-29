@@ -246,4 +246,85 @@ describe('Water Plane & Hydrodynamic Physics', () => {
     expect(eagle.alive).toBe(true);
     expect(eagle.y).toBe(eagleStartY);
   });
+
+  it('findWaterSpawnPosition returns clear in-bounds water coordinates across all 3 maps and multiple seeds', () => {
+    const seeds = [1, 42, 1337, 90909, 424242];
+    for (const id of mapRegistry.listIds()) {
+      const gen = mapRegistry.get(id);
+      for (const seed of seeds) {
+        const terrain = TerrainMask.create(gen, seed);
+        const pos = terrain.findWaterSpawnPosition(terrain.width / 2, 28);
+        expect(pos).not.toBeNull();
+        expect(pos!.x).toBeGreaterThanOrEqual(90);
+        expect(pos!.x).toBeLessThanOrEqual(terrain.width - 90);
+        expect(pos!.y).toBeGreaterThanOrEqual(terrain.waterLevelY);
+        expect(pos!.y).toBeLessThanOrEqual(terrain.height - 24);
+        expect(terrain.isSolidWorld(pos!.x, pos!.y)).toBe(false);
+        expect(terrain.isWaterWorld(pos!.x, pos!.y)).toBe(true);
+        // Edge-void preferredX must still resolve inside [90, width - 90]
+        const edgeLeft = terrain.findWaterSpawnPosition(10, 28);
+        const edgeRight = terrain.findWaterSpawnPosition(terrain.width - 10, 28);
+        expect(edgeLeft).not.toBeNull();
+        expect(edgeLeft!.x).toBeGreaterThanOrEqual(90);
+        expect(edgeRight).not.toBeNull();
+        expect(edgeRight!.x).toBeLessThanOrEqual(terrain.width - 90);
+      }
+    }
+  });
+
+  it('findWaterSpawnPosition returns null on solid-filled, dry, narrow, or roofed synthetic maps', () => {
+    const baseDef = {
+      id: 'volcano' as const,
+      name: 'Synthetic Water Test',
+      subtitle: '',
+      width: 600,
+      height: 400,
+      cellSize: 2,
+      skyTop: '#000',
+      skyBottom: '#111',
+      groundFillTop: '#222',
+      groundFillMid: '#333',
+      groundFillBottom: '#444',
+      crustColor: '#555',
+      crustHighlight: '#666',
+      charredColor: '#777',
+      waterColor: '#0284c7',
+      waterLevelY: 250,
+      bgAsset: '',
+    };
+
+    const solidMask = TerrainMask.create(
+      { definition: baseDef, generate: (cells) => { cells.fill(1); } },
+      1,
+    );
+    expect(solidMask.findWaterSpawnPosition()).toBeNull();
+
+    const dryMask = TerrainMask.create(
+      { definition: { ...baseDef, waterLevelY: 390 }, generate: () => {} },
+      1,
+    );
+    expect(dryMask.findWaterSpawnPosition()).toBeNull();
+
+    const narrowMask = TerrainMask.create(
+      { definition: { ...baseDef, width: 160 }, generate: () => {} },
+      1,
+    );
+    expect(narrowMask.findWaterSpawnPosition()).toBeNull();
+
+    const roofedMask = TerrainMask.create(
+      {
+        definition: baseDef,
+        generate: (cells, cols, rows, cellSize) => {
+          for (let cy = 0; cy < rows; cy++) {
+            const wy = cy * cellSize;
+            if (wy >= 250 && wy <= 270) {
+              for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+            }
+          }
+        },
+      },
+      1,
+    );
+    expect(roofedMask.findWaterSpawnPosition(300, 28)).toBeNull();
+  });
 });

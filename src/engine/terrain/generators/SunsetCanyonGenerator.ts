@@ -1,5 +1,5 @@
 import type { SeededRng } from '../../core/SeededRng.js';
-import { carveFloatingIsland } from '../MapGenerator.js';
+import { carveFloatingIsland, carveWaterBasin } from '../MapGenerator.js';
 import type { IMapGenerator, MapDefinition } from '../MapGenerator.js';
 
 export class SunsetCanyonGenerator implements IMapGenerator {
@@ -20,6 +20,7 @@ export class SunsetCanyonGenerator implements IMapGenerator {
     charredColor: '#292524',
     waterColor: 'rgba(245, 158, 11, 0.3)',
     waterLevelY: 830,
+    waterBasinPolicy: 'carved_trench',
     bgAsset: '/assets/backgrounds/bg_sunset_canyon.jpg',
   };
 
@@ -65,6 +66,9 @@ export class SunsetCanyonGenerator implements IMapGenerator {
         }
       }
     }
+
+    // Guarantee a navigable central canyon basin below the floating island across all seeds.
+    carveWaterBasin(cells, cols, rows, cellSize, width * 0.5, 145, this.definition.waterLevelY, 115);
 
     carveFloatingIsland(cells, cols, rows, cellSize, width * 0.5, 440, 190, 38);
   }

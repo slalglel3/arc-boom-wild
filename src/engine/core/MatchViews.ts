@@ -3,8 +3,9 @@ import type { LiveProjectileView } from '../entities/Projectile.js';
 import type { ReadonlyTankView, TankSnapshotDTO } from '../entities/Tank.js';
 import type { WolfPupDTO } from '../entities/WolfPup.js';
 import type { MapId } from '../terrain/MapGenerator.js';
-import type { TerrainMask, TerrainSnapshotDTO } from '../terrain/TerrainMask.js';
+import type { ReadonlyTerrainView, TerrainSnapshotDTO } from '../terrain/TerrainMask.js';
 import type { ImpactOutcome, ProjectileSeed, WeaponSlot } from '../weapons/WeaponBehavior.js';
+import type { ActiveWorldEffectDTO } from './ActiveWorldEffect.js';
 
 export type TeamMode = 'ffa' | 'teams2' | 'teams3' | 'teams4';
 export type MatchPhase = 'aiming' | 'resolving' | 'gameover';
@@ -23,6 +24,7 @@ export interface TurnLaunchPayload {
   readonly windUsed: number;
   readonly suddenDeathActive: boolean;
   readonly shooterLastPower: number;
+  readonly activeEffects?: readonly ActiveWorldEffectDTO[];
 }
 
 export interface TurnResolution {
@@ -42,6 +44,14 @@ export interface TurnResolution {
   readonly suddenDeathActive: boolean;
 }
 
+export interface ResolvingStateSnapshotDTO {
+  readonly launch: TurnLaunchPayload;
+  readonly impacts: readonly ImpactOutcome[];
+  readonly isPass: boolean;
+  readonly postImpactHoldSec: number;
+  readonly holdElapsedSec: number;
+}
+
 export interface MatchSnapshotDTO {
   readonly seed: number;
   readonly rngState: number;
@@ -57,6 +67,9 @@ export interface MatchSnapshotDTO {
   readonly combatants: readonly TankSnapshotDTO[];
   readonly hazards: readonly HazardZoneDTO[];
   readonly summons: readonly WolfPupDTO[];
+  readonly nextPupSeq?: number;
+  readonly activeEffects?: readonly ActiveWorldEffectDTO[];
+  readonly resolvingState?: ResolvingStateSnapshotDTO | null;
   readonly winnerTeam: number | null;
   readonly winnerLabel: string | null;
 }
@@ -71,7 +84,7 @@ export interface ReadonlyMatchView {
   readonly activeSlotIndex: number | null;
   readonly phase: MatchPhase;
   readonly turnTimeLeftSec: number;
-  readonly terrain: TerrainMask;
+  readonly terrain: ReadonlyTerrainView;
   readonly combatants: readonly ReadonlyTankView[];
   readonly hazards: readonly HazardZoneDTO[];
   readonly summons: readonly WolfPupDTO[];

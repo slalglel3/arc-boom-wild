@@ -606,4 +606,503 @@ describe('MatchEngine', () => {
     const winner = engine.getWinner();
     expect(winner.label).not.toBeNull();
   }, 15000);
+
+  it('keeps ProjectileImpacted/applyImpact damage & killed strictly aligned with turtle defenseMode', () => {
+    const flatReg = createCustomMapRegistry(1200, 800, (cells, cols, rows, cs) => {
+      for (let cy = 0; cy < rows; cy++) {
+        if (cy * cs >= 500) {
+          for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+        }
+      }
+    });
+    const base = new MatchEngine({
+      seed: 701,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'P0', kind: 'human', aiDifficulty: 'normal', tankId: 'lion', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'P1', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+    });
+    const snap = base.toSnapshot();
+    const engine = MatchEngine.fromSnapshot(
+      {
+        ...snap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...snap.combatants[0]!, x: 250, y: 500, delay: 0 },
+          { ...snap.combatants[1]!, x: 900, y: 500, hp: 200, defenseMode: true, delay: 100 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+
+    const events: DomainEvent[] = [];
+    const priv = engine as unknown as {
+      applyImpact(
+        ownerSlotIndex: number,
+        intent: {
+          projectileId: string;
+          x: number;
+          y: number;
+          outOfBounds: boolean;
+          craters: [];
+          damageIntents: Array<{
+            targetSlotIndex: number;
+            rawDamage: number;
+            knockbackX: number;
+            knockbackY: number;
+            cause: 'projectile';
+          }>;
+        },
+        stepEvents?: DomainEvent[],
+      ): { damageEvents: Array<{ targetSlotIndex: number; damage: number; killed: boolean }> };
+    };
+
+    const hpBefore = engine.getReadView().combatants[1]!.hp;
+    const outcome = priv.applyImpact(
+      0,
+      {
+        projectileId: 'def_check_1',
+        x: 900,
+        y: 490,
+        outOfBounds: false,
+        craters: [],
+        damageIntents: [
+          { targetSlotIndex: 1, rawDamage: 300, knockbackX: 0, knockbackY: 0, cause: 'projectile' },
+        ],
+      },
+      events,
+    );
+
+    const afterTurtle = engine.getReadView().combatants[1]!;
+    expect(outcome.damageEvents).toHaveLength(1);
+    expect(outcome.damageEvents[0]!.damage).toBe(120); // 300 * 0.4
+    expect(outcome.damageEvents[0]!.damage).toBe(hpBefore - afterTurtle.hp);
+    expect(outcome.damageEvents[0]!.killed).toBe(false);
+    expect(afterTurtle.alive).toBe(true);
+    expect(afterTurtle.hp).toBe(80);
+  });
+
+  it('drops airborne eagle on wolf pup detonation and shields burrowed/submerged/airborne units from ground hazards', () => {
+    const waterReg = new MapRegistry();
+    waterReg.register({
+      definition: {
+        id: 'sky_citadel',
+        name: 'Hazard & Pup Test',
+        subtitle: '',
+        width: 1600,
+        height: 900,
+        cellSize: 2,
+        skyTop: '#000',
+        skyBottom: '#111',
+        groundFillTop: '#222',
+        groundFillMid: '#333',
+        groundFillBottom: '#444',
+        crustColor: '#555',
+        crustHighlight: '#666',
+        charredColor: '#777',
+        waterColor: '#0284c7',
+        waterLevelY: 650,
+        bgAsset: '',
+      },
+      generate(cells, cols, rows, cs) {
+        for (let cy = 0; cy < rows; cy++) {
+          const wy = cy * cs;
+          for (let cx = 0; cx < cols; cx++) {
+            const wx = cx * cs;
+            if (wy >= 500 && wx < 1100) {
+              cells[cy * cols + cx] = 1;
+            }
+          }
+        }
+      },
+    });
+
+    const base = new MatchEngine({
+      seed: 702,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: waterReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Wolf', kind: 'human', aiDifficulty: 'normal', tankId: 'wolf', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'EaglePup', kind: 'human', aiDifficulty: 'normal', tankId: 'eagle', team: 1, color: '' },
+        { slotIndex: 2, id: 'p2', name: 'MoleHazard', kind: 'human', aiDifficulty: 'normal', tankId: 'mole', team: 2, color: '' },
+        { slotIndex: 3, id: 'p3', name: 'SharkHazard', kind: 'human', aiDifficulty: 'normal', tankId: 'shark', team: 3, color: '' },
+        { slotIndex: 4, id: 'p4', name: 'EagleHazard', kind: 'human', aiDifficulty: 'normal', tankId: 'eagle', team: 4, color: '' },
+      ],
+    });
+
+    const snap = base.toSnapshot();
+    const engine = MatchEngine.fromSnapshot(
+      {
+        ...snap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...snap.combatants[0]!, x: 200, y: 500, delay: 0, hp: 1000 },
+          { ...snap.combatants[1]!, x: 600, y: 492, delay: 120, hp: 1000, airborne: true },
+          { ...snap.combatants[2]!, x: 900, y: 520, delay: 140, hp: 1000, burrowed: true },
+          { ...snap.combatants[3]!, x: 1300, y: 680, delay: 160, hp: 1000, submerged: true },
+          { ...snap.combatants[4]!, x: 940, y: 440, delay: 180, hp: 1000, airborne: true },
+        ],
+        hazards: [
+          {
+            id: 'hz_big',
+            x: 920,
+            y: 490,
+            radius: 140,
+            damagePerTurn: 90,
+            turnsRemaining: 3,
+            ownerSlotIndex: 0,
+            color: '#22c55e',
+          },
+          {
+            id: 'hz_water',
+            x: 1300,
+            y: 680,
+            radius: 140,
+            damagePerTurn: 90,
+            turnsRemaining: 3,
+            ownerSlotIndex: 0,
+            color: '#22c55e',
+          },
+        ],
+        summons: [
+          {
+            id: 'pup_0_1',
+            ownerSlotIndex: 0,
+            team: 0,
+            x: 582,
+            y: 500,
+            facing: 1,
+            turnsRemaining: 4,
+          },
+        ],
+      },
+      tankRegistry,
+      waterReg,
+    );
+
+    const events: DomainEvent[] = [];
+    engine.subscribe((ev) => events.push(ev));
+
+    // Pass wolf's turn (ticks hazards — burrowed/submerged/airborne stay immune), then pass eagle's turn so wolf's turn starts & ticks pup
+    engine.passAndResolveSync({ slotIndex: 0 });
+    const afterHazard = engine.getReadView();
+    expect(afterHazard.combatants[2]!.hp).toBe(1000); // burrowed mole immune
+    expect(afterHazard.combatants[3]!.hp).toBe(1000); // submerged shark immune
+    expect(afterHazard.combatants[4]!.hp).toBe(1000); // airborne eagle immune
+
+    // Invoke tickWolfPups for owner slot 0 (as selectNextActiveCombatant does on wolf's next turn)
+    const privPup = engine as unknown as {
+      tickWolfPups(ownerSlotIndex: number, stepEvents?: DomainEvent[]): void;
+    };
+    privPup.tickWolfPups(0, events);
+
+    const afterPup = engine.getReadView();
+    const eagleAfter = afterPup.combatants[1]!;
+    expect(eagleAfter.hp).toBeLessThan(1000);
+    expect(eagleAfter.airborne).toBe(false);
+    expect(events.some((e) => e.kind === 'WolfPupExploded')).toBe(true);
+  });
+
+  it('emits TraitActivated exactly once per active trait execution', () => {
+    const flatReg = createCustomMapRegistry(1200, 800, (cells, cols, rows, cs) => {
+      for (let cy = 0; cy < rows; cy++) {
+        if (cy * cs >= 500) {
+          for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+        }
+      }
+    });
+
+    for (const tankId of ['turtle', 'eagle', 'mole'] as const) {
+      const base = new MatchEngine({
+        seed: 703,
+        mapId: 'sky_citadel',
+        teamMode: 'ffa',
+        mapRegistry: flatReg,
+        combatants: [
+          { slotIndex: 0, id: 'p0', name: 'P0', kind: 'human', aiDifficulty: 'normal', tankId, team: 0, color: '' },
+          { slotIndex: 1, id: 'p1', name: 'P1', kind: 'human', aiDifficulty: 'normal', tankId: 'lion', team: 1, color: '' },
+        ],
+      });
+      const snap = base.toSnapshot();
+      const engine = MatchEngine.fromSnapshot(
+        {
+          ...snap,
+          activeSlotIndex: 0,
+          combatants: [
+            { ...snap.combatants[0]!, x: 400, y: 500, delay: 0 },
+            { ...snap.combatants[1]!, x: 800, y: 500, delay: 100 },
+          ],
+        },
+        tankRegistry,
+        flatReg,
+      );
+
+      let traitEvents = 0;
+      engine.subscribe((ev) => {
+        if (ev.kind === 'TraitActivated') traitEvents += 1;
+      });
+      const res = engine.executeTrait({ slotIndex: 0 });
+      expect(res.ok).toBe(true);
+      expect(traitEvents).toBe(1);
+    }
+  });
+
+  it('handles Eagle LAND over water without softlock (emits TankFell and advances turn)', () => {
+    const waterReg = new MapRegistry();
+    waterReg.register({
+      definition: {
+        id: 'sky_citadel',
+        name: 'Eagle Drown Test',
+        subtitle: '',
+        width: 1200,
+        height: 800,
+        cellSize: 2,
+        skyTop: '#000',
+        skyBottom: '#111',
+        groundFillTop: '#222',
+        groundFillMid: '#333',
+        groundFillBottom: '#444',
+        crustColor: '#555',
+        crustHighlight: '#666',
+        charredColor: '#777',
+        waterColor: '#0284c7',
+        waterLevelY: 500,
+        bgAsset: '',
+      },
+      generate(cells, cols, rows, cs) {
+        for (let cy = 0; cy < rows; cy++) {
+          const wy = cy * cs;
+          for (let cx = 0; cx < cols; cx++) {
+            const wx = cx * cs;
+            // Land islands only on far left and right; center is open water
+            if (wy >= 460 && (wx < 300 || wx > 900)) {
+              cells[cy * cols + cx] = 1;
+            }
+          }
+        }
+      },
+    });
+
+    const base = new MatchEngine({
+      seed: 704,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: waterReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Eagle', kind: 'human', aiDifficulty: 'normal', tankId: 'eagle', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'P1', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+        { slotIndex: 2, id: 'p2', name: 'P2', kind: 'human', aiDifficulty: 'normal', tankId: 'lion', team: 2, color: '' },
+      ],
+    });
+    const snap = base.toSnapshot();
+    const engine = MatchEngine.fromSnapshot(
+      {
+        ...snap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...snap.combatants[0]!, x: 600, y: 400, airborne: true, delay: 0 },
+          { ...snap.combatants[1]!, x: 180, y: 460, delay: 80 },
+          { ...snap.combatants[2]!, x: 1020, y: 460, delay: 120 },
+        ],
+      },
+      tankRegistry,
+      waterReg,
+    );
+
+    const events: DomainEvent[] = [];
+    engine.subscribe((ev) => events.push(ev));
+
+    const res = engine.executeTrait({ slotIndex: 0 });
+    expect(res.ok).toBe(true);
+    expect(engine.getReadView().combatants[0]!.alive).toBe(false);
+    expect(events.some((e) => e.kind === 'TankFell' && e.slotIndex === 0)).toBe(true);
+    expect(engine.getActiveSlotIndex()).not.toBe(0);
+    expect(engine.getPhase()).toBe('aiming');
+  });
+
+  it('emits StatusTicked when burrowed mole dies from suffocation', () => {
+    const flatReg = createCustomMapRegistry(1200, 800, (cells, cols, rows, cs) => {
+      for (let cy = 0; cy < rows; cy++) {
+        if (cy * cs >= 500) {
+          for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+        }
+      }
+    });
+    const base = new MatchEngine({
+      seed: 705,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'P0', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'Mole', kind: 'human', aiDifficulty: 'normal', tankId: 'mole', team: 1, color: '' },
+        { slotIndex: 2, id: 'p2', name: 'P2', kind: 'human', aiDifficulty: 'normal', tankId: 'lion', team: 2, color: '' },
+      ],
+    });
+    const snap = base.toSnapshot();
+    const engine = MatchEngine.fromSnapshot(
+      {
+        ...snap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...snap.combatants[0]!, x: 250, y: 500, delay: 0 },
+          { ...snap.combatants[1]!, x: 600, y: 520, burrowed: true, burrowTurns: 3, hp: 100, delay: 50 },
+          { ...snap.combatants[2]!, x: 950, y: 500, delay: 120 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+
+    const statusEvents: Array<Extract<DomainEvent, { kind: 'StatusTicked' }>> = [];
+    engine.subscribe((ev) => {
+      if (ev.kind === 'StatusTicked') statusEvents.push(ev);
+    });
+
+    engine.passAndResolveSync({ slotIndex: 0 });
+    expect(statusEvents.some((e) => e.slotIndex === 1 && e.status === 'suffocation' && e.killed)).toBe(true);
+    const moleAfter = engine.getReadView().combatants[1]!;
+    expect(moleAfter.alive).toBe(false);
+    expect(moleAfter.burrowed).toBe(false);
+    expect(engine.getActiveSlotIndex()).toBe(2);
+  });
+
+  it('round-trips activeEffects (crocodile_grab & leopard_jump) and avoids nextPupSeq ID collisions', () => {
+    const flatReg = createCustomMapRegistry(1200, 800, (cells, cols, rows, cs) => {
+      for (let cy = 0; cy < rows; cy++) {
+        if (cy * cs >= 500) {
+          for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+        }
+      }
+    });
+    const base = new MatchEngine({
+      seed: 706,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Croc', kind: 'human', aiDifficulty: 'normal', tankId: 'crocodile', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'Victim', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+    });
+
+    const baseSnap = base.toSnapshot();
+    const grabEngine = MatchEngine.fromSnapshot(
+      {
+        ...baseSnap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...baseSnap.combatants[0]!, x: 500, y: 500, facing: 1, delay: 0 },
+          { ...baseSnap.combatants[1]!, x: 545, y: 500, facing: -1, hp: 1000, delay: 100 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+
+    const biteRes = grabEngine.executeTrait({ slotIndex: 0 });
+    expect(biteRes.ok).toBe(true);
+    expect(biteRes.consumesShot).toBe(true);
+    expect(grabEngine.getActiveEffects()).toHaveLength(1);
+    expect(grabEngine.getActiveEffects()[0]!.kind).toBe('crocodile_grab');
+
+    // Step partway through thrash, snapshot, restore, and finish cleanly
+    for (let i = 0; i < 10; i++) {
+      grabEngine.stepSimulation(SIM_DT);
+    }
+    const midSnap = grabEngine.toSnapshot();
+    expect(midSnap.activeEffects?.length).toBe(1);
+    const restoredGrab = MatchEngine.fromSnapshot(midSnap, tankRegistry, flatReg);
+    expect(restoredGrab.getActiveEffects()).toHaveLength(1);
+
+    for (let i = 0; i < 400 && restoredGrab.getPhase() === 'resolving'; i++) {
+      restoredGrab.stepSimulation(SIM_DT);
+    }
+    expect(restoredGrab.getPhase()).toBe('aiming');
+    expect(restoredGrab.getActiveEffects()).toHaveLength(0);
+    expect(restoredGrab.getReadView().combatants[1]!.hp).toBeLessThan(1000);
+
+    // Leopard jump round-trip
+    const leoBase = new MatchEngine({
+      seed: 707,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Leopard', kind: 'human', aiDifficulty: 'normal', tankId: 'leopard', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'P1', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+    });
+    const leoSnap = leoBase.toSnapshot();
+    const leoEngine = MatchEngine.fromSnapshot(
+      {
+        ...leoSnap,
+        activeSlotIndex: 0,
+        combatants: [
+          { ...leoSnap.combatants[0]!, x: 400, y: 500, facing: 1, delay: 0 },
+          { ...leoSnap.combatants[1]!, x: 900, y: 500, facing: -1, delay: 100 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+    const jumpRes = leoEngine.executeTrait({ slotIndex: 0 });
+    expect(jumpRes.ok).toBe(true);
+    const midJumpSnap = leoEngine.toSnapshot();
+    const jumpEffect = midJumpSnap.activeEffects?.find((e) => e.kind === 'leopard_jump');
+    expect(jumpEffect).toBeDefined();
+    const targetJumpX = jumpEffect!.toX;
+    const restoredLeo = MatchEngine.fromSnapshot(midJumpSnap, tankRegistry, flatReg);
+    for (let i = 0; i < 120 && restoredLeo.getActiveEffects().length > 0; i++) {
+      restoredLeo.stepAmbient(SIM_DT);
+    }
+    expect(restoredLeo.getActiveEffects()).toHaveLength(0);
+    expect(restoredLeo.getReadView().combatants[0]!.x).toBeCloseTo(targetJumpX, 0);
+  });
+
+  it('prevents nextPupSeq ID collisions when restoring a snapshot containing only pup_0_2', () => {
+    const flatReg = createCustomMapRegistry(1200, 800, (cells, cols, rows, cs) => {
+      for (let cy = 0; cy < rows; cy++) {
+        if (cy * cs >= 500) {
+          for (let cx = 0; cx < cols; cx++) cells[cy * cols + cx] = 1;
+        }
+      }
+    });
+    const base = new MatchEngine({
+      seed: 708,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      mapRegistry: flatReg,
+      combatants: [
+        { slotIndex: 0, id: 'p0', name: 'Wolf', kind: 'human', aiDifficulty: 'normal', tankId: 'wolf', team: 0, color: '' },
+        { slotIndex: 1, id: 'p1', name: 'Turtle', kind: 'human', aiDifficulty: 'normal', tankId: 'turtle', team: 1, color: '' },
+      ],
+    });
+    const baseSnap = base.toSnapshot();
+    const pupEngine = MatchEngine.fromSnapshot(
+      {
+        ...baseSnap,
+        nextPupSeq: 1,
+        summons: [
+          { id: 'pup_0_2', ownerSlotIndex: 0, team: 0, x: 520, y: 500, facing: 1, turnsRemaining: 4 },
+        ],
+      },
+      tankRegistry,
+      flatReg,
+    );
+    const privPup = pupEngine as unknown as {
+      tanks: Array<{ slotIndex: number }>;
+      spawnWolfPup(owner: { slotIndex: number }): void;
+    };
+    privPup.spawnWolfPup(privPup.tanks[0]!);
+    const pupIds = pupEngine.getReadView().summons.map((p) => p.id);
+    expect(new Set(pupIds).size).toBe(pupIds.length);
+    expect(pupIds).toContain('pup_0_2');
+    expect(pupIds).toContain('pup_0_3');
+  });
 });

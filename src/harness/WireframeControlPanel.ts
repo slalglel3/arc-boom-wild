@@ -664,8 +664,14 @@ export class WireframeControlPanel {
     }
 
     if (displayTank) {
+      const mod = this.tankReg.get(displayTank.tankId);
       const worldDeg = Math.round(
-        computeWorldAimDeg(displayTank.facing, displayTank.aimAngleDeg, displayTank.slopeDeg),
+        computeWorldAimDeg(
+          displayTank.facing,
+          displayTank.aimAngleDeg,
+          displayTank.slopeDeg,
+          mod.chassis.maxLocalAimDeg,
+        ),
       );
       const turretDeg = Math.round(displayTank.aimAngleDeg);
       const slopeDeg = Math.round(displayTank.slopeDeg);
@@ -691,7 +697,6 @@ export class WireframeControlPanel {
         this.angMinusBtn.title = 'Aim elevation -';
       }
 
-      const mod = this.tankReg.get(displayTank.tankId);
       const [w1, w2] = mod.weapons;
       this.weapon1Btn.textContent = this.formatWeaponLabel(1, w1);
       this.weapon2Btn.textContent = this.formatWeaponLabel(2, w2);

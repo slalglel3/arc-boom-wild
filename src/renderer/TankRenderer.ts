@@ -78,6 +78,8 @@ export function resolveTankMuzzle(
     tank.slopeDeg,
     chassis.barrelPivotOffset,
     chassis.barrelLength,
+    4,
+    chassis.maxLocalAimDeg,
   );
 }
 
@@ -1089,7 +1091,12 @@ export class TankRenderer {
         ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = c.facing === 1 ? 'left' : 'right';
         ctx.textBaseline = 'middle';
-        const worldDeg = Tank.computeWorldAimDeg(c.facing, c.aimAngleDeg, c.slopeDeg);
+        const worldDeg = Tank.computeWorldAimDeg(
+          c.facing,
+          c.aimAngleDeg,
+          c.slopeDeg,
+          maxLocalAim,
+        );
         const aimReadout = `${Math.round(worldDeg)}° (L${Math.round(c.aimAngleDeg)}°) ${Math.round(options.aimPowerPreview)}%`;
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';

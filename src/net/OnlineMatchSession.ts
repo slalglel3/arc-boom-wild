@@ -85,6 +85,17 @@ export class OnlineMatchSession implements IMatchSession {
     this.client.send({ type: 'battle_move', dir, dtSec });
   }
 
+  public moveVertical(dirY: -1 | 1, dtSec: number): void {
+    if (this.disposed) {
+      return;
+    }
+    const view = this.sync.getReadView();
+    if (!view || this.sync.getSyncState() !== 'aiming' || view.activeSlotIndex !== this.mySlotIndex) {
+      return;
+    }
+    this.client.send({ type: 'battle_move_vertical', dirY, dtSec });
+  }
+
   public updateAim(
     slotIndex: number,
     updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot },

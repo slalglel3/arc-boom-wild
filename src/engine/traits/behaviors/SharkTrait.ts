@@ -1,6 +1,7 @@
-import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
-import type { TraitActionResult, TraitContext } from '../AnimalTrait.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type { TraitContext, TraitExecuteResult } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
+import type { TraitEffect } from '../TraitEffect.js';
 
 export class SharkTrait extends BaseAnimalTrait {
   public static readonly WATER_ENTRY_TOLERANCE_PX = 40;
@@ -22,9 +23,15 @@ export class SharkTrait extends BaseAnimalTrait {
     return tank.submerged || tank.y >= ctx.terrain.waterLevelY - SharkTrait.WATER_ENTRY_TOLERANCE_PX;
   }
 
-  public override executeActive(tank: Tank, ctx: TraitContext): TraitActionResult {
+  public override executeActive(tank: ReadonlyTankView, ctx: TraitContext): TraitExecuteResult {
     if (!tank.alive) {
-      return { ok: false, consumesShot: false, label: this.getActionLabel(tank), reason: 'dead' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.getActionLabel(tank),
+        reason: 'dead',
+        effects: [],
+      };
     }
     if (
       !tank.submerged &&
@@ -35,49 +42,67 @@ export class SharkTrait extends BaseAnimalTrait {
         consumesShot: false,
         label: this.getActionLabel(tank),
         reason: 'too_far_from_water',
+        effects: [],
       };
     }
 
     const next = !tank.submerged;
-    tank.setSubmerged(next);
+    let targetY: number;
     if (next) {
-      let diveY = Math.min(ctx.terrain.height - 20, Math.max(tank.y, ctx.terrain.waterLevelY + 26));
-      if (ctx.terrain.isSolidWorld(tank.x, diveY)) {
-        diveY = Math.min(ctx.terrain.height - 20, ctx.terrain.waterLevelY + 8);
+      targetY = Math.min(ctx.terrain.height - 20, Math.max(tank.y, ctx.terrain.waterLevelY + 26));
+      if (ctx.terrain.isSolidWorld(tank.x, targetY)) {
+        targetY = Math.min(ctx.terrain.height - 20, ctx.terrain.waterLevelY + 8);
       }
-      if (ctx.terrain.isSolidWorld(tank.x, diveY)) {
-        tank.setSubmerged(false);
+      if (ctx.terrain.isSolidWorld(tank.x, targetY)) {
         return {
           ok: false,
           consumesShot: false,
           label: this.getActionLabel(tank),
           reason: 'solid_ground_below',
+          effects: [],
         };
       }
-      tank.setPosition(tank.x, diveY, ctx.terrain);
     } else {
-      const surfaceY = Math.max(0, ctx.terrain.waterLevelY - 4);
-      tank.setPosition(tank.x, surfaceY, ctx.terrain);
+      targetY = Math.max(0, ctx.terrain.waterLevelY - 4);
     }
 
     const label = next ? 'DIVE' : 'UP';
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, label);
     return {
       ok: true,
       consumesShot: false,
       label,
+      effects: [
+        { kind: 'set_flag', slotIndex: tank.slotIndex, flag: 'submerged', value: next },
+        {
+          kind: 'move_tank',
+          slotIndex: tank.slotIndex,
+          x: tank.x,
+          y: targetY,
+          refreshSlope: false,
+          emitMove: true,
+        },
+        { kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label },
+      ],
     };
   }
 
   public onDamageDealt(
-    attacker: Tank,
-    target: Tank,
+    attacker: ReadonlyTankView,
+    target: ReadonlyTankView,
     actualDamage: number,
     _ctx: TraitContext,
-  ): void {
+  ): TraitEffect[] {
     if (actualDamage > 0 && target.alive && target.slotIndex !== attacker.slotIndex) {
-      target.applyBleed(SharkTrait.BLEED_TURNS, SharkTrait.BLEED_DAMAGE_PER_TURN);
+      return [
+        {
+          kind: 'apply_bleed',
+          targetSlotIndex: target.slotIndex,
+          turns: SharkTrait.BLEED_TURNS,
+          damagePerTurn: SharkTrait.BLEED_DAMAGE_PER_TURN,
+        },
+      ];
     }
+    return [];
   }
 }
 

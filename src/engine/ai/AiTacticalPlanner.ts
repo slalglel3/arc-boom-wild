@@ -46,7 +46,8 @@ export class AiTacticalPlanner {
       return { moveDir: 0, moveSteps: 0 };
     }
 
-    const aiTank = Tank.fromSnapshot(aiView, this.defaultTankRegistry.get(aiView.tankId).chassis);
+    const chassis = this.defaultTankRegistry.get(aiView.tankId).chassis;
+    const aiTank = Tank.fromSnapshot(aiView, chassis);
     const center = aiTank.getCenter();
     const standingInHazard = view.hazards.some((h) =>
       HazardZone.fromDTO(h).containsPoint(center.x, center.y, 14),
@@ -109,8 +110,8 @@ export class AiTacticalPlanner {
       return { moveDir: dir, moveSteps: 9 };
     }
 
-    // Shark swims toward enemy X column while staying in water
-    if (aiView.tankId === 'shark') {
+    // Aquatic units swim toward enemy X column while staying in water
+    if (chassis.spawnDomain === 'water' || chassis.canSurviveWater) {
       return {
         moveDir: nearestDist > 260 ? towardEnemy : safeCenterDir,
         moveSteps: 7,
@@ -205,6 +206,9 @@ export class AiTacticalPlanner {
         angleDeg,
         facing,
         launchedUnderwater,
+        ...(tankModule.chassis.maxLocalAimDeg !== undefined
+          ? { maxLocalAimDeg: tankModule.chassis.maxLocalAimDeg }
+          : {}),
       });
 
       const repSeed = seeds[Math.floor(seeds.length / 2)]!;
@@ -229,21 +233,23 @@ export class AiTacticalPlanner {
       let enemyDamage = 0;
       let tacticalBonus = 0;
 
-      for (const d of impact.damageEvents) {
+      for (const d of impact.damageIntents) {
         const hitTank = tankTargets.find((t) => t.slotIndex === d.targetSlotIndex);
         if (!hitTank) {
           continue;
         }
+        const effectiveDmg = d.rawDamage * (hitTank.defenseMode ? 0.4 : 1);
         if (hitTank.slotIndex === aiTank.slotIndex) {
-          selfDamage += d.damage * hitFactor;
+          selfDamage += effectiveDmg * hitFactor;
           continue;
         }
         if (hitTank.team === aiTank.team) {
-          allyDamage += d.damage * hitFactor;
+          allyDamage += effectiveDmg * hitFactor;
           continue;
         }
 
-        enemyDamage += d.damage * hitFactor * (d.killed ? 1.5 : 1);
+        const willKill = hitTank.hp - effectiveDmg <= 0;
+        enemyDamage += effectiveDmg * hitFactor * (willKill ? 1.5 : 1);
         if (d.delayPenalty) {
           tacticalBonus += d.delayPenalty * 0.45;
         }
@@ -267,7 +273,10 @@ export class AiTacticalPlanner {
       );
     };
 
-    const angles = [22, 32, 42, 52, 64, 74] as const;
+    const maxAngleDeg = Math.max(3, tankModule.chassis.maxLocalAimDeg ?? 84);
+    const minAngleDeg = Math.min(8, maxAngleDeg);
+    const baseAngles = [22, 32, 42, 52, 64, 74] as const;
+    const angles = maxAngleDeg > 84 ? [...baseAngles, Math.min(86, maxAngleDeg)] : baseAngles;
     const powers = [6, 14, 24, 36, 48, 60, 74, 88] as const;
 
     for (const wSlot of weaponChoices) {
@@ -286,7 +295,7 @@ export class AiTacticalPlanner {
 
     for (let da = -6; da <= 6; da += 2) {
       for (let dp = -8; dp <= 8; dp += 2) {
-        const ang = Math.max(8, Math.min(84, bestAngle + da));
+        const ang = Math.max(minAngleDeg, Math.min(maxAngleDeg, bestAngle + da));
         const pwr = Math.max(1, Math.min(100, bestPower + dp));
         const score = evalShot(bestWeapon, ang, pwr);
         if (score > bestScore) {
@@ -306,7 +315,7 @@ export class AiTacticalPlanner {
     return {
       weaponSlot: bestWeapon,
       facing,
-      angleDeg: Math.max(8, Math.min(84, Math.round(bestAngle + randA * angleJitter))),
+      angleDeg: Math.max(minAngleDeg, Math.min(maxAngleDeg, Math.round(bestAngle + randA * angleJitter))),
       power: Math.max(1, Math.min(100, Math.round(bestPower + randP * powerJitter))),
     };
   }

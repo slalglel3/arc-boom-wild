@@ -1,21 +1,36 @@
 import { BaseBallisticBehavior } from '../WeaponBehavior.js';
 import type {
-  DamageOutcome,
+  DamageIntent,
   PostImpactEffects,
   ProjectileBehaviorContext,
   ProjectileSeed,
   WeaponBehaviorId,
 } from '../WeaponBehavior.js';
 
+export interface HazardDeployOptions {
+  readonly id: 'hazard' | 'napalm';
+  readonly radiusScale: number;
+  readonly damagePerTurn: number;
+  readonly turnsRemaining: number;
+  readonly color: string;
+}
+
 export class HazardDeployBehavior extends BaseBallisticBehavior {
-  public readonly id: WeaponBehaviorId = 'hazard';
+  public readonly id: WeaponBehaviorId;
+  private readonly options: HazardDeployOptions;
+
+  constructor(options: HazardDeployOptions) {
+    super();
+    this.id = options.id;
+    this.options = options;
+  }
 
   protected override collectPostImpactEffects(
     seed: ProjectileSeed,
     hitX: number,
     hitY: number,
     damageMultiplier: number,
-    _primaryEvents: readonly DamageOutcome[],
+    _primaryIntents: readonly DamageIntent[],
     _ctx: ProjectileBehaviorContext,
   ): PostImpactEffects {
     return {
@@ -23,11 +38,11 @@ export class HazardDeployBehavior extends BaseBallisticBehavior {
         id: `haz_${seed.id}`,
         x: hitX,
         y: hitY,
-        radius: Math.round(seed.explosionRadius * 1.2),
-        damagePerTurn: Math.round(55 * damageMultiplier),
-        turnsRemaining: 3,
+        radius: Math.round(seed.explosionRadius * this.options.radiusScale),
+        damagePerTurn: Math.round(this.options.damagePerTurn * damageMultiplier),
+        turnsRemaining: this.options.turnsRemaining,
         ownerSlotIndex: seed.ownerSlotIndex,
-        color: '#22c55e',
+        color: this.options.color,
       },
     };
   }

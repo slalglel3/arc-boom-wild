@@ -2,6 +2,8 @@ import type { SeededRng } from '../core/SeededRng.js';
 
 export type MapId = 'sky_citadel' | 'volcano' | 'sunset_canyon';
 
+export type WaterBasinPolicy = 'floating_gaps' | 'carved_trench' | 'none';
+
 export interface MapDefinition {
   readonly id: MapId;
   readonly name: string;
@@ -19,6 +21,7 @@ export interface MapDefinition {
   readonly charredColor: string;
   readonly waterColor: string;
   readonly waterLevelY: number;
+  readonly waterBasinPolicy?: WaterBasinPolicy;
   readonly bgAsset: string;
 }
 
@@ -53,6 +56,62 @@ export function carveFloatingIsland(
       if (arch <= 1.0) {
         cells[cy * cols + cx] = 1;
       }
+    }
+  }
+}
+
+/**
+ * Carves an open-sky water basin below `waterLevelY` with flared canyon shoulders above the waterline.
+ * Call before `carveFloatingIsland` so overhead islands stay intact.
+ */
+export function carveWaterBasin(
+  cells: Uint8Array,
+  cols: number,
+  rows: number,
+  cellSize: number,
+  centerX: number,
+  halfWidth: number,
+  waterLevelY: number,
+  depthBelowWater = 110,
+): void {
+  if (halfWidth <= 0 || depthBelowWater <= 0) {
+    return;
+  }
+
+  const height = rows * cellSize;
+  const maxFloorY = Math.min(height - 24, waterLevelY + depthBelowWater);
+  if (maxFloorY <= waterLevelY) {
+    return;
+  }
+
+  const shoulderScale = 1.35;
+  const minCx = Math.max(0, Math.floor((centerX - halfWidth * shoulderScale) / cellSize));
+  const maxCx = Math.min(cols - 1, Math.ceil((centerX + halfWidth * shoulderScale) / cellSize));
+
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    const wx = cx * cellSize;
+    const normX = Math.abs(wx - centerX) / halfWidth;
+    if (normX >= shoulderScale) {
+      continue;
+    }
+
+    let carveBottomY: number;
+    if (normX <= 1) {
+      // Wide navigable bowl floor with tapered underwater banks.
+      const profile = Math.pow(1 - normX * normX, 0.45);
+      carveBottomY = waterLevelY + (maxFloorY - waterLevelY) * profile;
+    } else {
+      // Curved canyon bank rising above water so shorelines avoid sheer overhangs.
+      const t = (normX - 1) / (shoulderScale - 1);
+      carveBottomY = waterLevelY - t * t * 180;
+      if (carveBottomY < 0) {
+        continue;
+      }
+    }
+
+    const maxCy = Math.min(rows - 1, Math.floor(carveBottomY / cellSize));
+    for (let cy = 0; cy <= maxCy; cy++) {
+      cells[cy * cols + cx] = 0;
     }
   }
 }

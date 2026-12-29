@@ -23,6 +23,8 @@ export const sharkTankModule: TankModule = {
     barrelPivotOffset: { x: 9, y: -25 },
     barrelLength: 29,
     bodyRadius: 21,
+    spawnDomain: 'water',
+    canSurviveWater: true,
   },
   trait: sharkTrait,
   sprites: {

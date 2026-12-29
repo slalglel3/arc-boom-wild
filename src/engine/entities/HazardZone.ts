@@ -15,7 +15,7 @@ export interface HazardZoneDTO {
 export class HazardZone {
   public readonly id: string;
   public readonly x: number;
-  public readonly y: number;
+  private _y: number;
   public readonly radius: number;
   public readonly damagePerTurn: number;
   public readonly ownerSlotIndex: number;
@@ -25,7 +25,7 @@ export class HazardZone {
   constructor(dto: HazardZoneDTO) {
     this.id = dto.id;
     this.x = dto.x;
-    this.y = dto.y;
+    this._y = dto.y;
     this.radius = dto.radius;
     this.damagePerTurn = dto.damagePerTurn;
     this.turnsRemaining = dto.turnsRemaining;
@@ -33,8 +33,16 @@ export class HazardZone {
     this.color = dto.color;
   }
 
+  public get y(): number {
+    return this._y;
+  }
+
+  public setY(nextY: number): void {
+    this._y = nextY;
+  }
+
   public containsPoint(x: number, y: number, bodyPadding = 0): boolean {
-    return Math.hypot(x - this.x, y - this.y) <= this.radius + bodyPadding;
+    return Math.hypot(x - this.x, y - this._y) <= this.radius + bodyPadding;
   }
 
   public decrementTurn(): boolean {
@@ -50,7 +58,7 @@ export class HazardZone {
     return {
       id: this.id,
       x: this.x,
-      y: this.y,
+      y: this._y,
       radius: this.radius,
       damagePerTurn: this.damagePerTurn,
       turnsRemaining: this.turnsRemaining,

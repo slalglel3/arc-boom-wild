@@ -1,24 +1,28 @@
-import type { Tank } from '../../entities/Tank.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
 import type { TraitContext } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
+import type { TraitEffect } from '../TraitEffect.js';
 
 export class ChameleonTrait extends BaseAnimalTrait {
   public readonly id = 'chameleon' as const;
   public readonly mode = 'passive' as const;
   public readonly label = 'CLOAK';
 
-  public onTurnStart(tank: Tank, ctx: TraitContext): void {
+  public onTurnStart(tank: ReadonlyTankView, _ctx: TraitContext): TraitEffect[] {
     if (!tank.alive) {
-      return;
+      return [];
     }
-    tank.setStealthed(true);
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'CLOAK');
+    return [
+      { kind: 'set_flag', slotIndex: tank.slotIndex, flag: 'stealthed', value: true },
+      { kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label: 'CLOAK' },
+    ];
   }
 
-  public onMoveStep(tank: Tank, movedDx: number, _ctx: TraitContext): void {
+  public onMoveStep(tank: ReadonlyTankView, movedDx: number, _ctx: TraitContext): TraitEffect[] {
     if (Math.abs(movedDx) > 0 && tank.stealthed) {
-      tank.setStealthed(false);
+      return [{ kind: 'set_flag', slotIndex: tank.slotIndex, flag: 'stealthed', value: false }];
     }
+    return [];
   }
 }
 

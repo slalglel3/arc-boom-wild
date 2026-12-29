@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import {
+  computeMuzzlePose,
+  computeWorldAimDeg,
+  computeWorldAimRad,
+} from '../../src/engine/core/AimGeometry.js';
 import { SIM_DT } from '../../src/engine/core/PhysicsConstants.js';
 import type { SeededRng } from '../../src/engine/core/SeededRng.js';
 import { Projectile } from '../../src/engine/entities/Projectile.js';
@@ -14,6 +19,8 @@ import type {
   WeaponBehaviorId,
 } from '../../src/engine/weapons/WeaponBehavior.js';
 import { buildWeaponSeeds } from '../../src/engine/weapons/WeaponPipeline.js';
+import { HazardDeployBehavior } from '../../src/engine/weapons/behaviors/HazardDeployBehavior.js';
+import { isTargetableByHoming } from '../../src/engine/weapons/behaviors/HomingGuidanceBehavior.js';
 import { getWeaponBehavior } from '../../src/engine/weapons/behaviors/index.js';
 import { tankRegistry } from '../../src/registry/TankRegistry.js';
 
@@ -158,11 +165,12 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
     });
 
     expect(outcome.craters).toEqual([{ x: 300, y: 305, radius: 40, shape: 'circle' }]);
-    const directHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 1)!;
-    const edgeHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 2)!;
-    expect(directHit.damage).toBe(200);
-    expect(edgeHit.damage).toBeGreaterThanOrEqual(Math.round(200 * 0.22));
-    expect(edgeHit.damage).toBeLessThan(directHit.damage);
+    const directHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 1)!;
+    const edgeHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 2)!;
+    expect(directHit.rawDamage).toBe(200);
+    expect(directHit.cause).toBe('projectile');
+    expect(edgeHit.rawDamage).toBeGreaterThanOrEqual(Math.round(200 * 0.22));
+    expect(edgeHit.rawDamage).toBeLessThan(directHit.rawDamage);
   });
 
   it('ap behavior penetrates a thin 12px wall, explodes on thick rock, and guarantees >= 50% min damage ratio', () => {
@@ -218,8 +226,8 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
       wind: 0,
       suddenDeath: false,
     });
-    expect(edgeOutcome.damageEvents.length).toBe(1);
-    expect(edgeOutcome.damageEvents[0]!.damage).toBeGreaterThanOrEqual(100);
+    expect(edgeOutcome.damageIntents.length).toBe(1);
+    expect(edgeOutcome.damageIntents[0]!.rawDamage).toBeGreaterThanOrEqual(100);
   });
 
   it('crossover behavior launches 3 shells with opposing crossSign that diverge and cross over', () => {
@@ -372,7 +380,7 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
     );
 
     expect(outcome.craters).toEqual([{ x: 300, y: 340, radius: 48, shape: 'vertical_beam' }]);
-    const hitSlots = outcome.damageEvents.map((d) => d.targetSlotIndex);
+    const hitSlots = outcome.damageIntents.map((d) => d.targetSlotIndex);
     expect(hitSlots).toContain(1);
     expect(hitSlots).toContain(2);
     expect(hitSlots).not.toContain(3);
@@ -391,8 +399,8 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
       { terrain, targets: [leftTank, rightTank], wind: 0, suddenDeath: false },
     );
 
-    const leftHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 1)!;
-    const rightHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 2)!;
+    const leftHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 1)!;
+    const rightHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 2)!;
     expect(leftHit.knockbackX).toBeGreaterThan(0); // pulled right toward 300
     expect(rightHit.knockbackX).toBeLessThan(0); // pulled left toward 300
     expect(leftHit.knockbackY).toBe(-14);
@@ -420,16 +428,16 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
       },
     );
 
-    const primaryHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 2)!;
+    const primaryHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 2)!;
     expect(primaryHit.delayPenalty).toBe(205);
 
-    const chainHit = outcome.damageEvents.find((d) => d.targetSlotIndex === 3)!;
+    const chainHit = outcome.damageIntents.find((d) => d.targetSlotIndex === 3)!;
     expect(chainHit).toBeDefined();
-    expect(chainHit.damage).toBe(55);
+    expect(chainHit.rawDamage).toBe(55);
     expect(chainHit.delayPenalty).toBe(115);
 
     // Too far enemy must not be chained
-    expect(outcome.damageEvents.find((d) => d.targetSlotIndex === 4)).toBeUndefined();
+    expect(outcome.damageIntents.find((d) => d.targetSlotIndex === 4)).toBeUndefined();
   });
 
   it('gatling_rain behavior produces 5 sequential waves (waveIndex 0..4) and seismic creates 76px crater + strong outward knockback', () => {
@@ -473,7 +481,7 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
     );
 
     expect(seismicImpact.craters).toEqual([{ x: 300, y: 285, radius: 76, shape: 'circle' }]);
-    const hit = seismicImpact.damageEvents[0]!;
+    const hit = seismicImpact.damageIntents[0]!;
     expect(hit.knockbackX).toBeGreaterThanOrEqual(25);
     expect(hit.knockbackY).toBeLessThanOrEqual(-12);
   });
@@ -618,5 +626,173 @@ describe('TankRegistry & All 11 WeaponBehavior Strategies', () => {
     expect(launchStep.impact).not.toBeNull();
     expect(launchStep.impact!.x).toBeGreaterThanOrEqual(212);
     expect(launchStep.impact!.x).toBeLessThanOrEqual(240);
+  });
+
+  it('HazardDeployBehavior supports parameterized hazard and napalm instances with distinct radius/damage/color', () => {
+    const terrain = createFlatOrCustomTerrain(600, 400, () => {});
+    const ctx: ProjectileBehaviorContext = { terrain, targets: [], wind: 0, suddenDeath: false };
+
+    const hazard = getWeaponBehavior('hazard');
+    const napalm = getWeaponBehavior('napalm');
+    expect(hazard).toBeInstanceOf(HazardDeployBehavior);
+    expect(napalm).toBeInstanceOf(HazardDeployBehavior);
+    expect(hazard.id).toBe('hazard');
+    expect(napalm.id).toBe('napalm');
+
+    const hImpact = hazard.resolveImpact(makeSeed({ behaviorId: 'hazard', explosionRadius: 50 }), 300, 300, false, ctx);
+    expect(hImpact.hazardCreated?.radius).toBe(Math.round(50 * 1.2));
+    expect(hImpact.hazardCreated?.damagePerTurn).toBe(55);
+    expect(hImpact.hazardCreated?.turnsRemaining).toBe(3);
+    expect(hImpact.hazardCreated?.color).toBe('#22c55e');
+
+    const nImpact = napalm.resolveImpact(makeSeed({ behaviorId: 'napalm', explosionRadius: 50 }), 300, 300, false, ctx);
+    expect(nImpact.hazardCreated?.radius).toBe(Math.round(50 * 1.24));
+    expect(nImpact.hazardCreated?.damagePerTurn).toBe(85);
+    expect(nImpact.hazardCreated?.turnsRemaining).toBe(3);
+    expect(nImpact.hazardCreated?.color).toBe('#f97316');
+  });
+
+  it('homing skips stealthed, burrowed, and submerged targets during acquisition and drops lock if concealed', () => {
+    const openTerrain = createFlatOrCustomTerrain(1200, 800, () => {});
+    const shooter = makeTank(0, 'chameleon', 50, 400, 0, 1);
+
+    const stealthed = makeTank(1, 'chameleon', 300, 290, 1);
+    stealthed.setStealthed(true);
+    const burrowed = makeTank(2, 'mole', 310, 290, 1);
+    burrowed.setBurrowed(true);
+    const submerged = makeTank(3, 'shark', 320, 290, 1);
+    submerged.setSubmerged(true);
+    const exposed = makeTank(4, 'turtle', 330, 290, 1);
+
+    expect(isTargetableByHoming(stealthed, shooter.slotIndex, shooter.team)).toBe(false);
+    expect(isTargetableByHoming(burrowed, shooter.slotIndex, shooter.team)).toBe(false);
+    expect(isTargetableByHoming(submerged, shooter.slotIndex, shooter.team)).toBe(false);
+    expect(isTargetableByHoming(exposed, shooter.slotIndex, shooter.team)).toBe(true);
+
+    const baseSeed = makeSeed({ behaviorId: 'homing', x: 100, y: 300, vx: 380, vy: -20 });
+    const pBase = new Projectile(baseSeed);
+    const pConcealed = new Projectile(baseSeed);
+    for (let i = 0; i < 30; i++) {
+      pBase.step(SIM_DT, { terrain: openTerrain, targets: [shooter], wind: 0, suddenDeath: false }, null, true);
+      pConcealed.step(
+        SIM_DT,
+        { terrain: openTerrain, targets: [shooter, stealthed, burrowed, submerged], wind: 0, suddenDeath: false },
+        null,
+        true,
+      );
+    }
+    expect(pConcealed.getPosition().x).toBeCloseTo(pBase.getPosition().x, 6);
+    expect(pConcealed.getPosition().y).toBeCloseTo(pBase.getPosition().y, 6);
+
+    // Pre-locked target entering stealth must drop lock cleanly.
+    const homing = getWeaponBehavior('homing');
+    const state: Record<string, unknown> = { lockedTargetSlot: stealthed.slotIndex };
+    const kin = { x: 200, y: 290, vx: 380, vy: 0, initFacing: 1 as const, flightTimeSec: 0.6, seed: baseSeed };
+    const gravScale = homing.applyFlightForces(kin, state, SIM_DT, {
+      terrain: openTerrain,
+      targets: [shooter, stealthed],
+      wind: 0,
+      suddenDeath: false,
+    });
+    expect(gravScale).toBe(1);
+    expect(state.lockedTargetSlot).toBeNull();
+  });
+
+  it('emp_chain anchors on the primary hit closest to impact point (not targets[0]) and skips burrowed/stealthed/submerged chain targets', () => {
+    const terrain = createFlatOrCustomTerrain(1200, 400, () => {});
+    const owner = makeTank(0, 'rhinoceros', 50, 300, 0);
+    // primaryFar is FIRST in targets array, ~45px left of impact x=400.
+    const primaryFar = makeTank(1, 'turtle', 355, 300, 1);
+    // primaryClosest is SECOND in targets array, right at impact x=400.
+    const primaryClosest = makeTank(2, 'turtle', 400, 300, 1);
+    // chainNearClosest is 200px right of primaryClosest (600), 245px from primaryFar (>220).
+    const chainNearClosest = makeTank(3, 'turtle', 600, 300, 1);
+    // chainConcealed sits closer to primaryClosest (500) but must be skipped!
+    const chainStealthed = makeTank(4, 'chameleon', 500, 300, 1);
+    chainStealthed.setStealthed(true);
+    const chainBurrowed = makeTank(5, 'mole', 510, 300, 1);
+    chainBurrowed.setBurrowed(true);
+    const chainSubmerged = makeTank(6, 'shark', 520, 300, 1);
+    chainSubmerged.setSubmerged(true);
+
+    const outcome = getWeaponBehavior('emp_chain').resolveImpact(
+      makeSeed({ ownerSlotIndex: 0, behaviorId: 'emp_chain', damage: 165, explosionRadius: 50 }),
+      400,
+      285,
+      false,
+      {
+        terrain,
+        targets: [owner, primaryFar, primaryClosest, chainStealthed, chainBurrowed, chainSubmerged, chainNearClosest],
+        wind: 0,
+        suddenDeath: false,
+      },
+    );
+
+    const hitSlots = outcome.damageIntents.map((d) => d.targetSlotIndex);
+    expect(hitSlots).toContain(1);
+    expect(hitSlots).toContain(2);
+    expect(hitSlots).toContain(3);
+    expect(hitSlots).not.toContain(4);
+    expect(hitSlots).not.toContain(5);
+    expect(hitSlots).not.toContain(6);
+  });
+
+  it('giraffe maxLocalAimDeg === 90 propagates through AimGeometry and buildWeaponSeeds without clamping at 85°/88°', () => {
+    expect(computeWorldAimDeg(1, 90, 0, 85)).toBe(85);
+    expect(computeWorldAimDeg(1, 90, 0, 90)).toBe(90);
+    expect(computeWorldAimRad(1, 90, 0, 90)).toBeCloseTo(-Math.PI / 2, 6);
+
+    const giraffe = tankRegistry.get('giraffe');
+    const pose = computeMuzzlePose(
+      200,
+      500,
+      1,
+      90,
+      0,
+      giraffe.chassis.barrelPivotOffset,
+      giraffe.chassis.barrelLength,
+      6,
+      giraffe.chassis.maxLocalAimDeg,
+    );
+    expect(pose.rad).toBeCloseTo(-Math.PI / 2, 6);
+
+    const [exactSeed] = buildWeaponSeeds({
+      turnNumber: 1,
+      shooterSlotIndex: 0,
+      tankId: 'giraffe',
+      tankWindFactor: giraffe.chassis.windFactor,
+      barrelPivotOffset: giraffe.chassis.barrelPivotOffset,
+      barrelLength: giraffe.chassis.barrelLength,
+      shooterX: 200,
+      shooterY: 500,
+      weapon: { ...giraffe.weapons[0], projectileCount: 1, spreadAngleDeg: 0 },
+      power: 70,
+      angleDeg: 90,
+      facing: 1,
+      maxLocalAimDeg: giraffe.chassis.maxLocalAimDeg,
+    });
+    expect(exactSeed!.vx).toBeCloseTo(0, 4);
+    expect(exactSeed!.vy).toBeLessThan(0);
+
+    // Real 2-shot twin mortar with spreadAngleDeg=2 fires at 89° and 90° (not clamped to 85°/88°).
+    const twinSeeds = buildWeaponSeeds({
+      turnNumber: 1,
+      shooterSlotIndex: 0,
+      tankId: 'giraffe',
+      tankWindFactor: giraffe.chassis.windFactor,
+      barrelPivotOffset: giraffe.chassis.barrelPivotOffset,
+      barrelLength: giraffe.chassis.barrelLength,
+      shooterX: 200,
+      shooterY: 500,
+      weapon: giraffe.weapons[0],
+      power: 70,
+      angleDeg: 90,
+      facing: 1,
+      maxLocalAimDeg: giraffe.chassis.maxLocalAimDeg,
+    });
+    const deg0 = (Math.atan2(-twinSeeds[0]!.vy, twinSeeds[0]!.vx) * 180) / Math.PI;
+    const deg1 = (Math.atan2(-twinSeeds[1]!.vy, twinSeeds[1]!.vx) * 180) / Math.PI;
+    expect(deg0).toBeCloseTo(89, 3);
+    expect(deg1).toBeCloseTo(90, 3);
   });
 });

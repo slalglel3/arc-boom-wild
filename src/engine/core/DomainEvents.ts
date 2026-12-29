@@ -22,6 +22,14 @@ export type DomainEvent =
       readonly slopeDeg: number;
       readonly alive: boolean;
       readonly deathReason?: 'hp' | 'bungee' | 'drown';
+      readonly vx?: number;
+      readonly vy?: number;
+      readonly airborne?: boolean;
+      readonly burrowed?: boolean;
+      readonly submerged?: boolean;
+      readonly stealthed?: boolean;
+      readonly defenseMode?: boolean;
+      readonly hp?: number;
     }
   | {
       readonly id: number;

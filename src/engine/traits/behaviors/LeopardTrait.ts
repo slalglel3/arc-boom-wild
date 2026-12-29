@@ -1,6 +1,7 @@
-import type { ReadonlyTankView, Tank } from '../../entities/Tank.js';
-import type { TerrainMask } from '../../terrain/TerrainMask.js';
-import type { TraitActionResult, TraitContext } from '../AnimalTrait.js';
+import type { LeopardJumpEffectDTO } from '../../core/ActiveWorldEffect.js';
+import type { ReadonlyTankView } from '../../entities/Tank.js';
+import type { ReadonlyTerrainView } from '../../terrain/TerrainMask.js';
+import type { TraitContext, TraitExecuteResult } from '../AnimalTrait.js';
 import { BaseAnimalTrait } from '../AnimalTrait.js';
 
 export interface LeopardJumpPlan {
@@ -15,6 +16,7 @@ export class LeopardTrait extends BaseAnimalTrait {
   public static readonly MAX_JUMP_DIST_PX = 80;
   public static readonly MAX_JUMP_HEIGHT_PX = 95;
   public static readonly FUEL_COST = 40;
+  public static readonly JUMP_DURATION_SEC = 0.42;
 
   public readonly id = 'leopard' as const;
   public readonly mode = 'active_move' as const;
@@ -23,7 +25,7 @@ export class LeopardTrait extends BaseAnimalTrait {
 
   public static computeJumpPlan(
     tank: Pick<ReadonlyTankView, 'x' | 'y' | 'facing'>,
-    terrain: TerrainMask,
+    terrain: ReadonlyTerrainView,
   ): LeopardJumpPlan | null {
     const startSearchY = Math.max(0, tank.y - LeopardTrait.MAX_JUMP_HEIGHT_PX);
 
@@ -62,34 +64,62 @@ export class LeopardTrait extends BaseAnimalTrait {
     );
   }
 
-  public override executeActive(tank: Tank, ctx: TraitContext): TraitActionResult {
+  public override executeActive(tank: ReadonlyTankView, ctx: TraitContext): TraitExecuteResult {
     if (!tank.alive) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'dead' };
+      return { ok: false, consumesShot: false, label: this.label, reason: 'dead', effects: [] };
     }
     if (tank.burrowed || tank.submerged) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'invalid_state' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.label,
+        reason: 'invalid_state',
+        effects: [],
+      };
     }
     if (tank.fuel < LeopardTrait.FUEL_COST) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'insufficient_fuel' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.label,
+        reason: 'insufficient_fuel',
+        effects: [],
+      };
     }
 
     const plan = LeopardTrait.computeJumpPlan(tank, ctx.terrain);
     if (!plan) {
-      return { ok: false, consumesShot: false, label: this.label, reason: 'no_landing_spot' };
+      return {
+        ok: false,
+        consumesShot: false,
+        label: this.label,
+        reason: 'no_landing_spot',
+        effects: [],
+      };
     }
 
-    tank.consumeFuel(LeopardTrait.FUEL_COST);
-    if (ctx.startLeopardJump) {
-      ctx.startLeopardJump(tank, plan.landedX, plan.landedY, plan.arcHeight);
-    } else {
-      tank.setPosition(plan.landedX, plan.landedY, ctx.terrain);
-      tank.refreshSlope(ctx.terrain);
-    }
-    ctx.emitTraitActivated?.(tank.slotIndex, this.id, 'JUMP');
+    const jumpEffect: LeopardJumpEffectDTO = {
+      id: `jump_${ctx.turnNumber ?? 0}_${tank.slotIndex}`,
+      kind: 'leopard_jump',
+      slotIndex: tank.slotIndex,
+      startX: plan.startX,
+      startY: plan.startY,
+      toX: plan.landedX,
+      toY: plan.landedY,
+      arcHeight: plan.arcHeight,
+      elapsedSec: 0,
+      durationSec: LeopardTrait.JUMP_DURATION_SEC,
+    };
+
     return {
       ok: true,
       consumesShot: false,
       label: this.label,
+      effects: [
+        { kind: 'consume_fuel', slotIndex: tank.slotIndex, amount: LeopardTrait.FUEL_COST },
+        { kind: 'start_world_effect', effect: jumpEffect },
+        { kind: 'activate', slotIndex: tank.slotIndex, traitId: this.id, label: this.label },
+      ],
     };
   }
 }
